@@ -10,19 +10,20 @@ const badge = (tabId, text) => chrome.action.setBadgeText({ tabId, text });
 const idFor = origin => "review " + origin;
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  if (msg === "review" && sender.tab && sender.frameId === 0) attach(sender.tab.id, new URL(sender.url).host);
+  // the page itself, or the page in the phone view of review.py (content.js asks only from there)
+  if (msg === "review" && sender.tab) attach(sender.tab.id, sender.frameId, new URL(sender.url).host);
   if (msg && msg.shot && sender.tab && sender.tab.active) {  // a screenshot of the page asking, only if it is on screen
     chrome.tabs.captureVisibleTab(sender.tab.windowId, { format: "png" }).then(reply, () => reply(null));
     return true;
   }
 });
 
-async function attach(tabId, host) {
+async function attach(tabId, frameId, host) {
   const base = `http://127.0.0.1:${await portFor(host)}`;
   let j;
   try { j = await (await fetch(base + "/__status")).json(); } catch { return badge(tabId, "off"); }
   if (j.site !== host) return badge(tabId, "off");  // no review for this site on that port
-  const target = { tabId };
+  const target = { tabId, frameIds: [frameId] };
   await chrome.scripting.executeScript({ target, func: (base, lang) => { window.__rv = { base, lang }; }, args: [base, j.lang] });
   await chrome.scripting.executeScript({ target, files: ["review.js"] });
   badge(tabId, "on");
@@ -30,7 +31,7 @@ async function attach(tabId, host) {
 
 // turns a site on: from now on its pages look for their review
 async function enable(origin) {
-  await chrome.scripting.registerContentScripts([{ id: idFor(origin), matches: [origin + "/*"], js: ["content.js"], runAt: "document_idle" }]);
+  await chrome.scripting.registerContentScripts([{ id: idFor(origin), matches: [origin + "/*"], js: ["content.js"], runAt: "document_idle", allFrames: true }]);
 }
 
 chrome.action.onClicked.addListener(async tab => {

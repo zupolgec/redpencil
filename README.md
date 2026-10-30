@@ -55,6 +55,25 @@ Next) already does it.
 With the extension you can drag a box over the page and a screenshot of it
 goes with the comment.
 
+## Phone view
+
+To review a page as a phone shows it, from your computer: press the phone
+button in the panel, or start with `--phone` (with `--open` it opens straight
+there). The page loads in a 390×844 frame, with its phone media queries on,
+and the panel stays on the right as on a computer; the monitor button goes
+back. Links and live updates stay inside the phone.
+
+Comments are the page's: one made on the phone shows on the computer too. It
+is marked `"view": "phone"` (in `comments.md` and in what `--wait` prints:
+"View: phone"), so the agent fixes the phone layout.
+
+On a site (`--site`) the phone view works with the snippet and the extension;
+the panel stays inside the phone, as on a real one (another origin can't be
+reached from outside). The site must allow being shown in a frame, and its
+cookies may not reach it there if it is on another domain (a login may be
+lost). After updating the extension, click its icon twice on the site to turn
+it on again: older registrations don't reach the frame.
+
 ## Without an agent session
 
 Start the server with `--agent` and ▷ runs a background agent instead:
@@ -74,7 +93,7 @@ To fit it to your project:
 
 ## Options
 
-    redpencil <page.html | folder> [--open] [--wait] [--agent [claude|codex|opencode]] [--model M] [--port N] [--lang it]
+    redpencil <page.html | folder> [--open] [--phone] [--wait] [--agent [claude|codex|opencode]] [--model M] [--port N] [--lang it]
     redpencil --site <url> --source <folder> [same options]
     [--prompt FILE] [--work DIR] [--skill DIR] [--idle SECONDS]
 

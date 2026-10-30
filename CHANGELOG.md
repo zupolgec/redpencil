@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Phone view: review a page from the computer as a phone shows it (390×844),
+  with `--phone` or the phone button in the panel. Comments made there are
+  marked `view: phone`, in `comments.md` and in what `--wait` prints.
+
 ## 0.1.0
 
 First release.

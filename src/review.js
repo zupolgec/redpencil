@@ -7,6 +7,13 @@
   const me = document.currentScript, cfg = window.__rv || {};
   const B = cfg.base || (me && me.src ? new URL(me.src).origin : location.origin);
   const SITE = B !== location.origin;  // a site served by something else
+  // the phone view (review.py's /__review/phone): this page is in a phone-sized frame. On the same
+  // origin the panel goes outside, on the right of the review page, as wide as on a computer
+  const PHONE = window.name === "rv-phone" && window !== top;
+  let OUT = null;
+  try { OUT = PHONE && window.frameElement && window.frameElement.id === "rv-phone" ? parent.document : null; } catch {}
+  const P = OUT || document;  // the document the panel lives in
+  const host = OUT ? parent : window;
   // the page a comment belongs to: the path on a site, the file in the folder otherwise
   const pageOf = () => SITE ? location.pathname : decodeURIComponent(location.pathname).replace(/\/$/, "/index.html").replace(/^\//, "");
   let here = pageOf();
@@ -20,7 +27,7 @@
       cancel: "Cancel", save: "Save", doneIn: "Done in", error: "Error", seeLog: "see agent.log", none: "No open comments", runSession: "Send the open comments to your agent session",
       otherPages: "On other pages", saveFailed: "Not saved: check that the review is still running, then try again",
       offline: "The review has stopped. Ask your agent to open it again: this page reconnects by itself.", stop: "Stop", noSession: "Send the open comments to your agent session (it isn't listening now)",
-      deleted: "Comment deleted", undo: "Undo", area: "Mark an area of the page" },
+      deleted: "Comment deleted", undo: "Undo", area: "Mark an area of the page", phone: "Phone view", desktop: "Computer view" },
     it: { comments: "Commenti", runAll: "Lavora tutti i commenti aperti", block: "Commenta un blocco (o clic destro su un punto)", blockShort: "Commenta un blocco",
       pick: "Tocca un punto della pagina", close: "Chiudi la barra", comment: "Commenta", empty: "Seleziona del testo nella pagina e premi Commenta. Per un'immagine o un riquadro: clic destro, o l'icona qui sopra.",
       reopen: "Riapri", resolve: "Segna risolto", runOne: "Lavora questo commento", resolved: "Risolti", edit: "Modifica", del: "Elimina", reply: "Risposta", isResolved: "Risolto",
@@ -28,7 +35,7 @@
       cancel: "Annulla", save: "Salva", doneIn: "Finito in", error: "Errore", seeLog: "vedi agent.log", none: "Nessun commento aperto", runSession: "Manda i commenti aperti alla tua sessione",
       otherPages: "In altre pagine", saveFailed: "Non salvato: controlla che la revisione sia ancora attiva e riprova",
       offline: "La revisione si è fermata. Chiedi al tuo agente di riaprirla: la pagina si ricollega da sola.", stop: "Ferma", noSession: "Manda i commenti aperti alla tua sessione (ora non è in ascolto)",
-      deleted: "Commento eliminato", undo: "Annulla", area: "Segna una zona della pagina" },
+      deleted: "Commento eliminato", undo: "Annulla", area: "Segna una zona della pagina", phone: "Vista telefono", desktop: "Vista computer" },
   };
   const T = L[cfg.lang || (me && me.dataset.lang) || "en"] || L.en;
   const W = 320;
@@ -45,6 +52,8 @@
     stop: '<rect width="14" height="14" x="5" y="5" rx="2"/>',
     area: '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/>',
     clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+    phone: '<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>',
+    desktop: '<rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>',
     close: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/><path d="m8 9 3 3-3 3"/>',
   };
   const ic = (n, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
@@ -121,8 +130,9 @@
   #rv-dlg blockquote{margin:0;padding:6px 10px;border-left:3px solid #d97706;background:#fff7ed;color:#444;max-height:6em;overflow:auto}
   #rv-sel{position:absolute;z-index:99999;font:13px/1 system-ui,sans-serif;border:0;border-radius:999px;padding:8px 12px;background:#d97706;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.25);cursor:pointer;display:none}`;
   document.head.insertAdjacentHTML("beforeend", `<style id="rv-style">${css}</style>`);
+  const view = PHONE ? "desktop" : "phone";
   document.body.insertAdjacentHTML("beforeend", `
-    <aside id="rv-side"><header><strong>${T.comments}</strong><button id="rv-run" type="button" title="${T.runAll}" aria-label="${T.runAll}">${ic("run")}</button><button id="rv-mode" type="button" title="${T.block}" aria-label="${T.blockShort}">${ic("add")}</button><button id="rv-area" type="button" title="${T.area}" aria-label="${T.area}">${ic("area")}</button><button id="rv-close" type="button" title="${T.close}" aria-label="${T.close}">${ic("close")}</button></header><div id="rv-job"></div><div id="rv-undo" hidden><span>${T.deleted}</span><button type="button">${T.undo}</button></div><div id="rv-items"></div></aside>
+    <aside id="rv-side"><header><strong>${T.comments}</strong><button id="rv-run" type="button" title="${T.runAll}" aria-label="${T.runAll}">${ic("run")}</button><button id="rv-mode" type="button" title="${T.block}" aria-label="${T.blockShort}">${ic("add")}</button><button id="rv-area" type="button" title="${T.area}" aria-label="${T.area}">${ic("area")}</button><button id="rv-view" type="button" title="${T[view]}" aria-label="${T[view]}">${ic(view)}</button><button id="rv-close" type="button" title="${T.close}" aria-label="${T.close}">${ic("close")}</button></header><div id="rv-job"></div><div id="rv-undo" hidden><span>${T.deleted}</span><button type="button">${T.undo}</button></div><div id="rv-items"></div></aside>
     <button id="rv-tab" type="button">${T.comments}</button>
     <div id="rv-pins"></div>
     <button id="rv-sel" type="button">${T.comment}</button>`);
@@ -130,10 +140,14 @@
   const side = $("rv-side"), list = $("rv-items"), pins = $("rv-pins"), btnMode = $("rv-mode"), tab = $("rv-tab"), selBtn = $("rv-sel");
   const ours = el => !!el && [side, tab, pins, selBtn, $("rv-dlg")].some(x => x && x.contains(el));
   const isOurs = n => n.nodeType === 1 && /^rv-/.test(n.id);
-  const setOpen = on => { document.documentElement.classList.toggle("rv-open", on); setTimeout(() => place(), 250); };
+  const setOpen = on => { P.documentElement.classList.toggle("rv-open", on); setTimeout(() => place(), 250); };
   $("rv-close").onclick = () => setOpen(false);
   tab.onclick = () => setOpen(true);
-  if (window.innerWidth >= 900) setOpen(true);
+  if (host.innerWidth >= 900) setOpen(true);
+  // computer view <-> phone view of the same page
+  $("rv-view").onclick = () => {
+    top.location.href = PHONE ? location.href : `${B}/__review/phone?page=${encodeURIComponent(location.pathname + location.search + location.hash)}`;
+  };
 
   const path = el => {
     const parts = [];
@@ -278,6 +292,7 @@
       others.forEach(c => {
         const a = document.createElement("a");
         a.className = "other"; a.href = SITE ? c.page : "/" + c.page;
+        if (OUT) a.target = "rv-phone";  // the panel is outside: the page opens in the phone
         a.innerHTML = "<small></small><span></span>";
         a.querySelector("small").textContent = c.page;
         a.querySelector("span").textContent = c.text;
@@ -340,7 +355,7 @@
       const t = ta.value.trim();
       let op = null;
       if (idx >= 0) { if (t && cur()) op = { action: "edit", id, text: t }; }
-      else if (t) op = { action: "add", ...meta, text: t, page: here, ...(shot ? { shot } : {}) };
+      else if (t) op = { action: "add", ...meta, text: t, page: here, ...(shot ? { shot } : {}), ...(PHONE ? { view: "phone" } : {}) };
       if (!op) return close();
       persist(op).then(close, () => {
         let err = dlg.querySelector(".err");
@@ -373,6 +388,7 @@
 
   // a box dragged over the page; with the extension, a screenshot of it goes with the comment
   const shoot = () => new Promise(done => {
+    if (PHONE) return done(null);  // the tab's screenshot isn't the frame's
     if (window.chrome && chrome.runtime && chrome.runtime.id) return chrome.runtime.sendMessage({ shot: true }, u => done(u || null));
     if (!document.documentElement.dataset.rvBridge) return done(null);  // no extension on this page
     const id = Math.random().toString(36).slice(2);
@@ -536,7 +552,7 @@
     }
     [...document.body.attributes].forEach(a => a.name !== "style" && document.body.removeAttribute(a.name));
     [...doc.body.attributes].forEach(a => document.body.setAttribute(a.name, a.value));
-    const anchor = side;
+    const anchor = side.parentNode === document.body ? side : pins;
     [...document.body.childNodes].filter(n => !isOurs(n)).forEach(n => n.remove());
     [...doc.body.childNodes].forEach(n => document.body.insertBefore(document.importNode(n, true), anchor));
     fresh();
@@ -591,5 +607,10 @@
   runBtn.onclick = () => job.state === "working"
     ? fetch(B + "/__stop", { method: "POST" }).then(r => r.json()).then(j => { showJob(j); refresh(); })
     : start();
+  if (OUT) {  // the panel moves out of the frame; a page loaded in the frame replaces the last one's
+    OUT.querySelectorAll("#rv-side, #rv-tab, #rv-style").forEach(n => n.remove());
+    OUT.head.insertAdjacentHTML("beforeend", `<style id="rv-style">${css}</style>`);
+    OUT.body.append(side, tab);
+  }
   refresh().then(draft); poll();
 })();
