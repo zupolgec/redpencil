@@ -123,3 +123,29 @@ def test_open_page_comments_have_a_screenshot(opened):
     [c] = comments_of(ext, origin)
     assert c["shot"].startswith("data:image/png;base64,")
     assert (review / ".review" / "shots" / f"{c['id']}.png").stat().st_size > 100
+
+
+def test_open_with_prompt_adds_the_owner_instructions(opened, tmp_path):
+    ext, review, url, run = opened
+    prompt = tmp_path / "review-prompt.md"
+    prompt.write_text("Rigenera il file unico alla fine.\n")
+    run("open", str(review / "index.html"), "--no-browser", "--thread", "t-old", "--prompt", str(prompt))
+    page = ext.ctx.new_page()
+    page.on("pageerror", lambda e: ext.errors.append(str(e)))
+    page.goto(url)
+    ov = page.locator("redpencil-overlay")
+    ov.wait_for(state="attached", timeout=10000)
+    panel = ext.panel(page)
+    expect(panel.locator("#target")).to_have_value("t-old", timeout=10000)
+
+    select(page, "#p1", "first section")
+    ov.locator("#comment-btn").click()
+    dlg = ov.locator(".dialog")
+    dlg.locator("textarea").fill("Shorter")
+    dlg.locator("button.send").click()
+    expect(ov.locator(".pin")).to_have_attribute("data-status", "sent", timeout=10000)
+    [call] = [x for x in ext.t3_calls() if x["argv"][:2] == ["thread", "send"]]
+    message = call["stdin"]
+    assert "Shorter" in message
+    assert message.index("Extra instructions from the owner of this folder") > message.index("Limits:")
+    assert "> Rigenera il file unico alla fine." in message

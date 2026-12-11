@@ -82,6 +82,7 @@ func openReview(args []string, stdout io.Writer) error {
 	fs.SetOutput(io.Discard)
 	port := fs.Int("port", 0, "")
 	thread := fs.String("thread", "", "")
+	prompt := fs.String("prompt", "", "")
 	noBrowser := fs.Bool("no-browser", false, "")
 	idle := fs.Int("idle", defaultIdle, "")
 	pos, err := parseInterspersed(fs, args)
@@ -89,7 +90,7 @@ func openReview(args []string, stdout io.Writer) error {
 		return err
 	}
 	if len(pos) != 1 {
-		return errors.New("usage: redpencil open <page.html | folder> [--port N] [--thread ID] [--no-browser] [--idle SECONDS]")
+		return errors.New("usage: redpencil open <page.html | folder> [--port N] [--thread ID] [--prompt FILE] [--no-browser] [--idle SECONDS]")
 	}
 	t, err := resolveTarget(pos[0])
 	if err != nil {
@@ -98,6 +99,15 @@ func openReview(args []string, stdout io.Writer) error {
 	th := *thread
 	if th == "" {
 		th = os.Getenv("T3CODE_THREAD_ID")
+	}
+	pr := ""
+	if *prompt != "" {
+		if pr, err = filepath.Abs(expandHome(*prompt)); err == nil {
+			_, err = os.ReadFile(pr)
+		}
+		if err != nil {
+			return fmt.Errorf("%s: the prompt file can't be read", *prompt)
+		}
 	}
 
 	ports := []int{*port}
@@ -114,7 +124,7 @@ func openReview(args []string, stdout io.Writer) error {
 		o := localOrigin(p)
 		s, running := probe(o)
 		if running && s.Folder == t.folder && s.Redpencil == version {
-			if err := reuse(o, t, th); err != nil {
+			if err := reuse(o, t, th, pr); err != nil {
 				return err
 			}
 			url = o + t.page
@@ -126,7 +136,7 @@ func openReview(args []string, stdout io.Writer) error {
 		} else if running || !portFree(p) {
 			continue
 		}
-		if err := startServer(p, t, th, *idle); err != nil {
+		if err := startServer(p, t, th, pr, *idle); err != nil {
 			return err
 		}
 		url = o + t.page
@@ -142,14 +152,17 @@ func openReview(args []string, stdout io.Writer) error {
 	return nil
 }
 
-// reuse points a running review at the page and thread of this open.
-func reuse(o string, t target, thread string) error {
+// reuse points a running review at the page, thread and prompt of this open.
+func reuse(o string, t target, thread, prompt string) error {
 	return withRegistry(func(items []served) ([]served, bool) {
 		for i := range items {
 			if items[i].Origin == o {
 				items[i].Page = t.page
 				if thread != "" {
 					items[i].Thread = &thread
+				}
+				if prompt != "" {
+					items[i].Prompt = prompt
 				}
 				return items, true
 			}
@@ -159,7 +172,7 @@ func reuse(o string, t target, thread string) error {
 }
 
 // startServer runs `redpencil serve` detached and waits until it answers.
-func startServer(port int, t target, thread string, idle int) error {
+func startServer(port int, t target, thread, prompt string, idle int) error {
 	bin, err := selfPath()
 	if err != nil {
 		return err
@@ -167,6 +180,9 @@ func startServer(port int, t target, thread string, idle int) error {
 	args := []string{"serve", t.folder, "--port", strconv.Itoa(port), "--page", t.page, "--idle", strconv.Itoa(idle)}
 	if thread != "" {
 		args = append(args, "--thread", thread)
+	}
+	if prompt != "" {
+		args = append(args, "--prompt", prompt)
 	}
 	logFile := filepath.Join(filepath.Dir(logPath()), "serve.log")
 	if err := os.MkdirAll(filepath.Dir(logFile), 0o755); err != nil {
@@ -281,13 +297,14 @@ func serveCmd(args []string) error {
 	port := fs.Int("port", 0, "")
 	page := fs.String("page", "/", "")
 	thread := fs.String("thread", "", "")
+	prompt := fs.String("prompt", "", "")
 	idle := fs.Int("idle", defaultIdle, "")
 	pos, err := parseInterspersed(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 || *port == 0 {
-		return errors.New("usage: redpencil serve <folder> --port N [--page P] [--thread ID] [--idle SECONDS]")
+		return errors.New("usage: redpencil serve <folder> --port N [--page P] [--thread ID] [--prompt FILE] [--idle SECONDS]")
 	}
 	folder, err := filepath.EvalSymlinks(pos[0])
 	if err != nil {
@@ -304,7 +321,7 @@ func serveCmd(args []string) error {
 		th = thread
 	}
 	logger := log.New(os.Stderr, "redpencil serve ", log.LstdFlags)
-	return serveReview(ctx, ln, reviewConfig{folder: folder, page: *page, thread: th,
+	return serveReview(ctx, ln, reviewConfig{folder: folder, page: *page, thread: th, prompt: *prompt,
 		idle: time.Duration(*idle) * time.Second, log: logger})
 }
 
@@ -312,6 +329,7 @@ type reviewConfig struct {
 	folder string
 	page   string
 	thread *string
+	prompt string
 	idle   time.Duration
 	log    *log.Logger
 }
@@ -323,7 +341,7 @@ func serveReview(ctx context.Context, ln net.Listener, cfg reviewConfig) error {
 	o := localOrigin(port)
 	h := newReviewHandler(cfg.folder, cfg.page, port)
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
-	entry := served{Origin: o, Folder: cfg.folder, Thread: cfg.thread, Page: cfg.page,
+	entry := served{Origin: o, Folder: cfg.folder, Thread: cfg.thread, Page: cfg.page, Prompt: cfg.prompt,
 		Started: time.Now().UTC().Format(time.RFC3339), PID: os.Getpid()}
 	if err := register(entry); err != nil {
 		ln.Close()

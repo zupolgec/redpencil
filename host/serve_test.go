@@ -408,3 +408,42 @@ func freePort(t *testing.T) int {
 	defer ln.Close()
 	return ln.Addr().(*net.TCPAddr).Port
 }
+
+func TestOpenRecordsThePrompt(t *testing.T) {
+	setupServe(t)
+	dir := reviewFolder(t)
+	port := freePort(t)
+	writeFile(t, filepath.Join(dir, "..", "prompt-one.md"), "uno")
+	wd, _ := os.Getwd()
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chdir(wd) })
+	if err := openReview([]string{"report.html", "--no-browser", "--port", strconv.Itoa(port), "--prompt", "../prompt-one.md"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeReview([]string{dir}, io.Discard) })
+	e, ok := lookupServed(localOrigin(port))
+	if want := filepath.Join(filepath.Dir(dir), "prompt-one.md"); !ok || e.Prompt != want {
+		t.Fatalf("prompt must be stored as an absolute path %q: %+v", want, e)
+	}
+
+	// reopening without --prompt keeps it, with another one replaces it
+	if err := openReview([]string{dir, "--no-browser", "--port", strconv.Itoa(port)}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ = lookupServed(localOrigin(port)); e.Prompt == "" {
+		t.Fatalf("reopen without --prompt keeps it: %+v", e)
+	}
+	writeFile(t, filepath.Join(dir, "..", "prompt-two.md"), "due")
+	if err := openReview([]string{dir, "--no-browser", "--port", strconv.Itoa(port), "--prompt", filepath.Join(dir, "..", "prompt-two.md")}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ = lookupServed(localOrigin(port)); filepath.Base(e.Prompt) != "prompt-two.md" {
+		t.Fatalf("reopen with --prompt replaces it: %+v", e)
+	}
+
+	if err := openReview([]string{dir, "--no-browser", "--prompt", "missing.md"}, io.Discard); err == nil {
+		t.Fatal("a missing prompt file must be refused")
+	}
+}

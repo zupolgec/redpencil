@@ -243,15 +243,19 @@ func (h *host) snapshotOutcome(folder, id, status string) {
 		return
 	}
 	h.storeMu.Lock()
-	prev := ""
+	prev, publishing := "", false
 	if items, err := loadRecords(folder); err == nil {
 		for _, r := range items {
 			if r["id"] == id {
 				prev, _ = r["status"].(string)
+				publishing, _ = r["publishing"].(bool)
 			}
 		}
 	}
 	h.storeMu.Unlock()
+	if publishing {
+		return // a deploy, not a change: the snapshots of the change stay for undo
+	}
 	field := "after"
 	if status == "working" {
 		if prev == "working" {
@@ -317,7 +321,7 @@ func (h *host) setFields(folder string, ids []string, fields map[string]any) {
 
 // hostFields are stored fields only the host writes: a comment sent again
 // from the browser keeps them.
-var hostFields = []string{"before", "after"}
+var hostFields = []string{"before", "after", "live", "preview", "publishing"}
 
 func keepHostFields(old, incoming record) {
 	for _, k := range hostFields {

@@ -19,6 +19,7 @@ type served struct {
 	Folder  string  `json:"folder"`
 	Thread  *string `json:"thread"`
 	Page    string  `json:"page"`
+	Prompt  string  `json:"prompt,omitempty"` // extra instructions for the agent, from --prompt
 	Started string  `json:"started"`
 	PID     int     `json:"pid"`
 }
@@ -233,4 +234,28 @@ func suggestFor(origin string) []string {
 		}
 	}
 	return out
+}
+
+// ownerInstructions is the --prompt file of the review served at origin,
+// for comments sent to that review's folder; "" when there is none.
+func ownerInstructions(folder, origin string) string {
+	e, ok := lookupServed(origin)
+	if !ok || e.Prompt == "" || !sameFolder(e.Folder, folder) {
+		return ""
+	}
+	data, err := os.ReadFile(e.Prompt)
+	if err != nil || len(data) == 0 {
+		return ""
+	}
+	return ownerBlock(e.Prompt, string(data))
+}
+
+func sameFolder(a, b string) bool {
+	if ra, err := filepath.EvalSymlinks(a); err == nil {
+		a = ra
+	}
+	if rb, err := filepath.EvalSymlinks(b); err == nil {
+		b = rb
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
 }

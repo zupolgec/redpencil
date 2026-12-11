@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,9 +12,14 @@ import (
 
 // Outcome is what the agent writes in .review/outcomes/<id>.json.
 type Outcome struct {
-	Status string  `json:"status"`
-	Reply  *string `json:"reply"`
+	Status  string  `json:"status"`
+	Reply   *string `json:"reply"`
+	Live    *bool   `json:"live"`    // done: false when the site needs a deploy to show it
+	Preview string  `json:"preview"` // done, not live: .review/previews/<id>.png
 }
+
+// live is the outcome's live, true when the agent leaves it out.
+func (o Outcome) live() bool { return o.Live == nil || *o.Live }
 
 // watch replaces the folders whose outcomes are watched.
 func (h *host) watch(folders []string) {
@@ -61,7 +67,14 @@ func (h *host) collect(folder string) {
 			continue // half written: read it again next time
 		}
 		valid := o.Status != "" && validID.MatchString(id)
+		var preview string
 		if valid {
+			if o.Status == "done" && !o.live() && o.Preview != "" {
+				preview = h.previewData(folder, o.Preview)
+			}
+			if preview == "" {
+				o.Preview = ""
+			}
 			h.snapshotOutcome(folder, id, o.Status)
 			h.apply(folder, id, o)
 		} else {
@@ -69,10 +82,17 @@ func (h *host) collect(folder string) {
 		}
 		consume(f, before)
 		if valid {
-			h.push(map[string]any{
+			push := map[string]any{
 				"type": "outcome", "folder": folder, "id": id,
 				"status": o.Status, "reply": o.Reply,
-			})
+			}
+			if o.Status == "done" {
+				push["live"] = o.live()
+			}
+			if preview != "" {
+				push["preview"] = preview
+			}
+			h.push(push)
 		}
 	}
 }
@@ -126,6 +146,16 @@ func (h *host) apply(folder, id string, o Outcome) {
 			if o.Reply != nil {
 				r["reply"] = *o.Reply
 			}
+			if o.Status == "done" {
+				r["live"] = o.live()
+				delete(r, "preview")
+				if o.Preview != "" {
+					r["preview"] = o.Preview
+				}
+			}
+			if o.Status != "working" {
+				delete(r, "publishing") // published, or a question about it
+			}
 			found = true
 		}
 	}
@@ -135,6 +165,48 @@ func (h *host) apply(folder, id string, o Outcome) {
 	if err := saveRecords(folder, items); err != nil {
 		h.log.Printf("outcome %s in %s: %v", id, folder, err)
 	}
+}
+
+// previewData is the agent's preview image as a data URL, if it is a png, jpg
+// or webp file of at most maxPreview bytes in .review/previews of the folder;
+// "" (and a line in the log) otherwise.
+func (h *host) previewData(folder, preview string) string {
+	refuse := func(why string) string {
+		h.log.Printf("preview %q in %s skipped: %s", preview, folder, why)
+		return ""
+	}
+	p := filepath.FromSlash(preview)
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(folder, p)
+	}
+	dir, err := filepath.EvalSymlinks(previewsDir(folder))
+	if err != nil {
+		return refuse("no previews folder")
+	}
+	real, err := filepath.EvalSymlinks(filepath.Clean(p))
+	if err != nil {
+		return refuse("not found")
+	}
+	if rel, err := filepath.Rel(dir, real); err != nil || rel == "." || strings.HasPrefix(rel, "..") || strings.ContainsRune(rel, filepath.Separator) {
+		return refuse("not in .review/previews")
+	}
+	if info, err := os.Lstat(filepath.Clean(p)); err != nil || !info.Mode().IsRegular() {
+		return refuse("not a plain file")
+	}
+	types := map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+	mime := types[strings.ToLower(filepath.Ext(real))]
+	if mime == "" {
+		return refuse("not a png, jpg or webp image")
+	}
+	info, err := os.Stat(real)
+	if err != nil || info.Size() > maxPreview {
+		return refuse("bigger than 700 KB")
+	}
+	data, err := os.ReadFile(real)
+	if err != nil {
+		return refuse(err.Error())
+	}
+	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
 }
 
 func sortByTime(files []string) {

@@ -99,7 +99,10 @@
     "message": "Cartella del progetto"
   },
   "folderPlaceholder": {
-    "message": "/percorso/del/sito"
+    "message": "Cerca un progetto o scrivi una cartella"
+  },
+  "projectsLabel": {
+    "message": "Progetti di T3 Code"
   },
   "folderUse": {
     "message": "Usa"
@@ -225,5 +228,41 @@
   },
   "welcomeApp": {
     "message": "Invio dei commenti al tuo agente"
+  },
+  "phoneView": {
+    "message": "Vista telefono"
+  },
+  "computerView": {
+    "message": "Vista computer"
+  },
+  "commandPhone": {
+    "message": "Passa dalla vista computer alla vista telefono e viceversa"
+  },
+  "phoneNoPage": {
+    "message": "Qui non c'è nessuna pagina da mostrare. Torna sul sito e passa alla vista telefono dal pannello laterale."
+  },
+  "statusToPublish": {
+    "message": "Da pubblicare"
+  },
+  "statusPublishing": {
+    "message": "In pubblicazione"
+  },
+  "pendingNote": {
+    "message": "Fatto nel codice, in attesa di pubblicazione."
+  },
+  "preview": {
+    "message": "Anteprima"
+  },
+  "previewEnlarge": {
+    "message": "Clic per ingrandire"
+  },
+  "publishOne": {
+    "message": "Pubblica 1 modifica"
+  },
+  "publishMany": {
+    "message": "Pubblica $1 modifiche"
+  },
+  "notPublished": {
+    "message": "Non pubblicato: $1"
   }
 }

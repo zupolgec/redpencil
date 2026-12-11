@@ -3,7 +3,7 @@ Chromium in the extension tests. It answers the requests from a config file, rec
 message it gets, and pushes outcomes the test drops in <folder>/.review/outcomes/ like the real one.
 Config: "hello" replaces the answer to hello (an older or newer app), "crash" exits at once.
 Usage (from a wrapper Chromium runs): fake_host.py <state dir> <origin of the extension>"""
-import json, os, pathlib, struct, sys, threading, time
+import base64, json, os, pathlib, struct, sys, threading, time
 
 STATE = pathlib.Path(sys.argv[1])
 CONFIG = json.loads((STATE / "config.json").read_text())
@@ -33,7 +33,10 @@ def answer(msg):
     if t == "site":
         return {"folder": None, "thread": None, "page": None}
     if t == "suggest":
-        return {"folders": CONFIG.get("suggest", [])}
+        r = {"folders": CONFIG.get("suggest", [])}
+        if "projects" in CONFIG:  # the real host's T3 projects (older hosts send only folders)
+            r["projects"] = CONFIG["projects"]
+        return r
     if t == "check":
         p = pathlib.Path(msg["folder"]).expanduser()
         if not p.is_dir():
@@ -44,6 +47,8 @@ def answer(msg):
     if t == "send":
         tid = msg["thread"] or "new%d" % (sum(1 for _ in open(STATE / "received.jsonl")))
         return {"thread": {"id": tid, "link": "https://t3.example/thread/" + tid}}
+    if t == "publish":
+        return {"thread": {"id": msg["thread"]}}
     if t == "watch":
         watched[:] = msg["folders"]
         return {}
@@ -59,7 +64,13 @@ def watch():
                 except ValueError:
                     continue
                 f.unlink()
-                write({"type": "outcome", "folder": folder, "id": f.stem, "status": o["status"], "reply": o.get("reply")})
+                push = {"type": "outcome", "folder": folder, "id": f.stem, "status": o["status"], "reply": o.get("reply")}
+                if o["status"] == "done":
+                    push["live"] = o.get("live", True) is not False
+                if o.get("preview"):  # like the real host: the image as a data URL
+                    data = (pathlib.Path(folder) / o["preview"]).read_bytes()
+                    push["preview"] = "data:image/png;base64," + base64.b64encode(data).decode()
+                write(push)
         time.sleep(0.2)
 
 

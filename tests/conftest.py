@@ -6,6 +6,13 @@ from playwright.sync_api import sync_playwright
 HERE = pathlib.Path(__file__).parent
 SRC = HERE.parent / "src"
 
+# The tests' own browsers: Playwright deletes the browsers no installed version of it uses, so another
+# project installing its version would take ours away. Installing is quick when they're already there.
+os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(
+    pathlib.Path(os.environ.get("XDG_CACHE_HOME") or pathlib.Path.home() / ".cache") / "redpencil" / "playwright"))
+subprocess.run([sys.executable, "-m", "playwright", "install", "chromium", "chromium-headless-shell"],
+               check=True, capture_output=True)
+
 
 def free_port():
     with socket.socket() as s:
@@ -173,7 +180,7 @@ THREADS = [{"id": "th1", "title": "Homepage review", "status": "idle", "link": "
 class Ext:
     """host: True for the fake host, False for none, or the path of a real redpencil binary
     (then registered with its own `install --dir`, with t3 faked by fake_t3.py)."""
-    def __init__(self, tmp_path, pw, host=True, open_shadow=True, host_config=None, allowed_id=EXT_ID, keep_welcome=False):
+    def __init__(self, tmp_path, pw, host=True, open_shadow=True, host_config=None, allowed_id=EXT_ID, keep_welcome=False, deny_frames=False):
         self.dir = tmp_path / "extension"
         shutil.copytree(EXT, self.dir, symlinks=False)
         # the manifest as it is: its permissions are the ones the user accepts at install
@@ -198,7 +205,8 @@ class Ext:
             # `redpencil open` servers (served.json) and the logs stay out of the user's real ones
             home = tmp_path / "home"
             home.mkdir()
-            env = dict(os.environ, REDPENCIL_T3=str(t3), HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"))
+            env = dict(os.environ, REDPENCIL_T3=str(t3), HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"),
+                       T3CODE_HOME=str(home / ".t3"))  # never the user's T3 projects
         elif host:
             (self.state / "config.json").write_text(json.dumps({"suggest": [str(self.source)], "threads": THREADS, **(host_config or {})}))
             wrapper = self.state / "host.sh"
@@ -210,8 +218,9 @@ class Ext:
                 "allowed_origins": [f"chrome-extension://{allowed_id}/"]}))
         self.env = env
         port = free_port()
-        self.server = subprocess.Popen([sys.executable, "-I", "-m", "http.server", str(port), "--bind", "127.0.0.1",
-                                        "--directory", str(self.source)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        serve = ([sys.executable, "-I", str(HERE / "deny_frames_site.py"), str(port), str(self.source)] if deny_frames else
+                 [sys.executable, "-I", "-m", "http.server", str(port), "--bind", "127.0.0.1", "--directory", str(self.source)])
+        self.server = subprocess.Popen(serve, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         self.origin = f"http://127.0.0.1:{port}"
         up(self.origin + "/", self.server)
         self.ctx = pw.chromium.launch_persistent_context(
@@ -269,11 +278,11 @@ class Ext:
     def t3_calls(self):
         return [json.loads(line) for line in (self.state / "t3.jsonl").read_text().splitlines()]
 
-    def outcome(self, id, status, reply=None):
+    def outcome(self, id, status, reply=None, **extra):
         d = self.source / ".review" / "outcomes"
         d.mkdir(parents=True, exist_ok=True)
         tmp = d / f"{id}.tmp"
-        tmp.write_text(json.dumps({"status": status, "reply": reply}))
+        tmp.write_text(json.dumps({"status": status, "reply": reply, **extra}))
         tmp.rename(d / f"{id}.json")
 
     def close(self):

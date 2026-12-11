@@ -16,7 +16,7 @@ def comment(page, css, text, key="Enter"):
 
 
 def choose_folder(ext, panel):
-    sug = panel.locator(".suggestion")
+    sug = panel.locator("#projects [role=option]")
     expect(sug).to_have_count(1)
     sug.click()
     expect(panel.locator("#folder-name")).to_have_text("site")
@@ -238,3 +238,51 @@ def test_outdated_when_the_spot_is_gone(ext):
     assert len(ext.comments()) == 2  # kept
     other = ext.panel(page)  # a panel opened later knows too
     expect(other.locator(".card .outdated")).to_have_count(2)
+
+
+def test_panel_never_scrolls_sideways(tmp_path, pw):
+    from conftest import Ext, THREADS
+    long_title = "Rivedi annotazioni Chrome e orchestrazione dei commenti verso T3 Code " * 2
+    ext = Ext(tmp_path, pw, host_config={"threads": [dict(THREADS[0], title=long_title)]})
+    try:
+        page = ext.page("/")
+        panel = ext.panel(page)
+        panel.set_viewport_size({"width": 360, "height": 700})
+        choose_folder(ext, panel)
+        panel.locator("#target").select_option("th1")
+        comment(page, "#p1", "Le animazioni sui bottoni che ci sono sul sito marketing " * 4, key="ControlOrMeta+Enter")
+        comment(page, "#title", "Un po' vuoto in alto a destra", key="ControlOrMeta+Enter")
+        from test_ext_area_anchor import draw
+        page.set_viewport_size({"width": 1400, "height": 800})
+        draw(page, panel, 10, 10, 1350, 600, "Un riquadro grande quanto la pagina " * 3)
+        a, b, _ = ext.comments()
+        # a wide preview, like a screenshot of a desktop page
+        import base64
+        png = base64.b64decode(  # 1600×40 white PNG
+            "iVBORw0KGgoAAAANSUhEUgAABkAAAAAoCAIAAAApGaH9AAABNklEQVR4nO3YMQEAIAzAMMC/5+GAlx6Jgt7dM7MAAAAAoOr8DgAAAACAFwMLAAAAgDQDCwAAAIA0AwsAAACANAMLAAAAgDQDCwAAAIA0AwsAAACANAMLAAAAgDQDCwAAAIA0AwsAAACANAMLAAAAgDQDCwAAAIA0AwsAAACANAMLAAAAgDQDCwAAAIA0AwsAAACANAMLAAAAgDQDCwAAAIA0AwsAAACANAMLAAAAgDQDCwAAAIA0AwsAAACANAMLAAAAgDQDCwAAAIA0AwsAAACANAMLAAAAgDQDCwAAAIA0AwsAAACANAMLAAAAgDQDCwAAAIA0AwsAAACANAMLAAAAgDQDCwAAAIA0AwsAAACANAMLAAAAgDQDCwAAAIBVdgFWXANNhwg3iwAAAABJRU5ErkJggg==")
+        (ext.source / ".review" / "previews").mkdir(parents=True, exist_ok=True)
+        (ext.source / ".review" / "previews" / "wide.png").write_bytes(png)
+        ext.outcome(a["id"], "done", "Ho aggiunto le animazioni dei bottoni del sito marketing " * 3,
+                    live=False, preview=".review/previews/wide.png")
+        ext.outcome(b["id"], "answered", "Lo sistemerei posizionando meglio il menu in alto a destra " * 3)
+        expect(panel.locator('.card[data-status="answered"]')).to_have_count(1, timeout=5000)
+        expect(panel.locator('.card[data-status="done"]')).to_have_count(1, timeout=5000)
+        widths = panel.evaluate("""() => [...document.querySelectorAll('body, main, main > *')]
+            .map(e => [e.tagName + '.' + e.className, e.scrollWidth, e.clientWidth])""")
+        wide = [w for w in widths if w[1] > w[2] + 1 or w[2] > 360]
+        assert not wide, wide
+    finally:
+        ext.close()
+
+
+def test_other_pages_comments_fit_the_panel(ext):
+    page = ext.page("/other.html")
+    comment(page, "h1", "Mi sembra un po' vuoto in alto a destra, lo sistemerei posizionando meglio i bottoni " * 2)
+    page.goto(ext.origin + "/")
+    page.locator("redpencil-overlay").wait_for(state="attached")
+    panel = ext.panel(page)
+    panel.set_viewport_size({"width": 360, "height": 700})
+    row = panel.locator("#other-list a")
+    expect(row).to_have_count(1)
+    right = panel.evaluate("innerWidth")
+    assert row.bounding_box()["x"] + row.bounding_box()["width"] <= right - 12

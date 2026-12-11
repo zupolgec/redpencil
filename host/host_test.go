@@ -146,6 +146,7 @@ func TestSendNewThread(t *testing.T) {
 	cm := comment("k3x9q2mw", "/chi-siamo?x=1", "Il titolo è troppo grande")
 	cm["shot"] = pngPrefix + tinyPNG
 	cm["area"] = map[string]any{"x": 10, "y": 20, "w": 300, "h": 120}
+	cm["anchor"] = map[string]any{"selector": "main > div:nth-of-type(1)", "x": -0.01, "y": 0.1, "w": 1.02, "h": 0.5}
 	r := c.ok(map[string]any{"type": "send", "folder": folder, "origin": "https://sito.test",
 		"thread": nil, "comments": []any{cm}, "lang": "it"})
 
@@ -180,6 +181,9 @@ func TestSendNewThread(t *testing.T) {
 	if len(stored) != 1 || stored[0]["shot"] != ".review/shots/k3x9q2mw.png" ||
 		stored[0]["status"] != "sent" || stored[0]["thread"] != "t-new" {
 		t.Fatalf("stored: %v", stored)
+	}
+	if a, _ := stored[0]["anchor"].(map[string]any); a == nil || a["selector"] != "main > div:nth-of-type(1)" || a["w"] != 1.02 {
+		t.Fatalf("the anchor of the area is lost: %v", stored[0]["anchor"])
 	}
 	md := readText(t, filepath.Join(folder, ".review", "comments.md"))
 	if !strings.Contains(md, "Il titolo è troppo grande") || !strings.Contains(md, "(sent)") {
@@ -251,6 +255,19 @@ func TestThreadTitle(t *testing.T) {
 	three := []Comment{{}, {}, {}}
 	if got := threadTitle("http://localhost:3000", three); got != "redpencil: 3 comments on localhost:3000" {
 		t.Fatal(got)
+	}
+}
+
+func TestAgentMessageSaysPhone(t *testing.T) {
+	phone := Comment{ID: "a1", Page: "/", Text: "Bigger", View: "phone"}
+	desk := Comment{ID: "b2", Page: "/", Text: "Smaller"}
+	msg := agentMessage("/site", "https://sito.test", []Comment{desk, phone})
+	if strings.Count(msg, "- View: phone (made on the page as a phone shows it, 390 px wide)") != 1 ||
+		!strings.Contains(msg, "change the phone layout") {
+		t.Fatal(msg)
+	}
+	if msg = agentMessage("/site", "https://sito.test", []Comment{desk}); strings.Contains(msg, "phone") {
+		t.Fatal(msg)
 	}
 }
 
@@ -395,5 +412,42 @@ func TestConsumeKeepsARewrittenFile(t *testing.T) {
 	consume(f, before)
 	if _, err := os.Stat(f); !os.IsNotExist(err) {
 		t.Fatal("an outcome read as it is must be removed")
+	}
+}
+
+// A review opened with --prompt adds the owner's file to the message, after
+// the generic rules; only for comments sent to the folder of that review.
+func TestSendAddsTheOwnerPrompt(t *testing.T) {
+	setupServe(t)
+	fake := os.Getenv("FAKE_T3_DIR")
+	folder, _ := filepath.EvalSymlinks(t.TempDir())
+	prompt := filepath.Join(t.TempDir(), "review-prompt.md")
+	writeFile(t, prompt, "Leggi prima la skill.\nRigenera il file unico.\n")
+	if err := register(served{Origin: "http://127.0.0.1:5555", Folder: folder, Page: "/", Prompt: prompt, PID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	c := startHost(t, time.Second)
+	c.ok(map[string]any{"type": "send", "folder": folder, "origin": "http://localhost:5555",
+		"thread": "t-old", "comments": []any{comment("aaaa1111", "/", "Uno")}, "lang": "it"})
+	message := readText(t, filepath.Join(fake, "stdin-send"))
+	limits := strings.Index(message, "Limits:")
+	extra := strings.Index(message, "Extra instructions from the owner of this folder")
+	if limits < 0 || extra < limits || !strings.Contains(message[extra:], "> Leggi prima la skill.\n> Rigenera il file unico.") ||
+		!strings.Contains(message[extra:], prompt) {
+		t.Fatalf("the owner's instructions must follow the generic rules:\n%s", message)
+	}
+
+	other, _ := filepath.EvalSymlinks(t.TempDir())
+	c.ok(map[string]any{"type": "send", "folder": other, "origin": "http://127.0.0.1:5555",
+		"thread": "t-old", "comments": []any{comment("bbbb2222", "/", "Due")}, "lang": "it"})
+	if strings.Contains(readText(t, filepath.Join(fake, "stdin-send")), "Leggi prima") {
+		t.Fatal("another folder must not get the owner's instructions")
+	}
+
+	os.Remove(prompt)
+	c.ok(map[string]any{"type": "send", "folder": folder, "origin": "http://127.0.0.1:5555",
+		"thread": "t-old", "comments": []any{comment("cccc3333", "/", "Tre")}, "lang": "it"})
+	if m := readText(t, filepath.Join(fake, "stdin-send")); !strings.Contains(m, "Tre") || strings.Contains(m, "Extra instructions") {
+		t.Fatalf("a missing prompt file is skipped:\n%s", m)
 	}
 }

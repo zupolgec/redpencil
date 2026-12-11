@@ -155,6 +155,23 @@ def test_pin_click_focuses_the_comment_in_the_panel(ext):
     expect(panel.locator(".card.focus")).to_contain_text("Two")
 
 
+def test_pin_click_with_the_panel_closed_focuses_the_comment_once_it_opens(ext):
+    page = ext.page("/")
+    for sel, text in (("#title", "One"), ("#p1", "Two")):
+        page.locator(sel).click(button="right")
+        ov(page).locator(".dialog textarea").fill(text)
+        ov(page).locator(".dialog textarea").press("Enter")
+    expect(ov(page).locator(".pin")).to_have_count(2)
+    # count Chrome's panel openings instead of letting it open one the test can't see
+    ext.sw.evaluate("""() => { self.opened = 0;
+      Object.defineProperty(chrome.sidePanel, "open", { value: () => { self.opened++; return Promise.resolve(); } }); }""")
+    ov(page).locator(".pin", has_text="2").click()
+    page.wait_for_timeout(300)
+    assert ext.sw.evaluate("self.opened") == 1
+    panel = ext.panel(page)  # the panel Chrome opens on the click
+    expect(panel.locator(".card.focus")).to_contain_text("Two")
+
+
 def test_turn_off_from_the_panel(ext):
     page = ext.page("/")
     panel = ext.panel(page)

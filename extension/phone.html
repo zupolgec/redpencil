@@ -1,0 +1,22 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>redpencil</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { display: grid; place-items: center; overflow: hidden; background: #e9e7e3; font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color: #1f1f1f; }
+  @media (prefers-color-scheme: dark) { body { background: #1b1a19; color: #ecebe8; } }
+  /* an iPhone 12 to 15, in CSS pixels; shorter if the window is */
+  .phone { padding: 12px; border-radius: 44px; background: #111; box-shadow: 0 20px 50px rgba(0, 0, 0, .25); }
+  iframe { display: block; width: 390px; height: min(844px, calc(100vh - 56px)); border: 0; border-radius: 32px; background: #fff; }
+  p { max-width: 360px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="phone" id="phone"><iframe id="frame" name="redpencil-phone" data-i18n-title="phoneView"></iframe></div>
+<p id="bad" data-i18n="phoneNoPage" hidden></p>
+<script src="phone.js"></script>
+</body>
+</html>

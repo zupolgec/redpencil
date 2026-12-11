@@ -10,6 +10,7 @@
 <header class="top">
   <span class="logo" aria-hidden="true"></span>
   <div class="site"><strong id="site-name">redpencil</strong><small id="page-name"></small></div>
+  <button id="view" class="icon" type="button" hidden></button>
   <button id="box" class="icon" type="button" data-i18n-title="box" data-i18n-aria-label="box" hidden></button>
 </header>
 
@@ -24,17 +25,18 @@
 
   <section id="project" class="project" hidden>
     <div class="field">
-      <span class="label" data-i18n="folderLabel"></span>
+      <span class="label" id="folder-label" data-i18n="folderLabel"></span>
       <div id="folder-set" class="folder" hidden>
         <span class="folder-icon" aria-hidden="true"></span>
         <div class="folder-text"><strong id="folder-name"></strong><small id="folder-path"></small></div>
         <button id="folder-change" class="link" type="button" data-i18n="folderChange"></button>
       </div>
       <form id="folder-form" class="folder-form" hidden>
-        <input id="folder" type="text" spellcheck="false" autocomplete="off" data-i18n-placeholder="folderPlaceholder">
+        <input id="folder" type="text" spellcheck="false" autocomplete="off" data-i18n-placeholder="folderPlaceholder"
+          role="combobox" aria-labelledby="folder-label" aria-autocomplete="list" aria-controls="projects" aria-expanded="false">
         <button class="secondary" type="submit" data-i18n="folderUse"></button>
       </form>
-      <div id="suggestions" class="suggestions"></div>
+      <ul id="projects" class="projects" role="listbox" data-i18n-aria-label="projectsLabel" hidden></ul>
       <p id="folder-error" class="error" hidden></p>
     </div>
     <label class="field" id="target-field" hidden>
@@ -56,6 +58,7 @@
 
 <footer id="foot" class="foot" hidden>
   <button id="send-all" class="primary wide" type="button" hidden></button>
+  <button id="publish" class="primary wide publish" type="button" hidden></button>
   <label class="toggle"><input id="reload" type="checkbox" checked><span data-i18n="reloadLabel"></span></label>
   <div class="foot-row">
     <button id="copy-md" class="link" type="button" data-i18n="copyMd"></button>

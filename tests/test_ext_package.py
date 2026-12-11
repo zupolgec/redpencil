@@ -19,8 +19,8 @@ def test_store_zip(tmp_path):
     m = json.loads(z.read("manifest.json"))
     assert m["version"] == version and "key" not in m  # the store gives its own id
     assert "key" in json.loads((EXT / "manifest.json").read_text())
-    refs = [*m["icons"].values(), m["background"]["service_worker"], m["side_panel"]["default_path"],
-            "overlay.js", "sidepanel.js", "sidepanel.css", "status.js", "welcome.html", "welcome.js",
+    refs = [*m["icons"].values(), m["background"]["service_worker"],
+            "sidepanel.html", "overlay.js", "sidepanel.js", "sidepanel.css", "status.js", "welcome.html", "welcome.js", "phone.html", "phone.js",
             "_locales/en/messages.json", "_locales/it/messages.json"]
     assert all(r in names for r in refs), set(refs) - names
     assert not any(n.startswith(".") or "/." in n or n.endswith(".svg") for n in names)
@@ -45,7 +45,10 @@ def test_every_string_in_both_languages():
 
 # What the user accepts at install. Changing it shows a new warning to everyone who has the
 # extension (Chrome disables it until they accept): review the change, then update this list.
-REVIEWED_PERMISSIONS = ["activeTab", "alarms", "nativeMessaging", "scripting", "sidePanel", "storage", "unlimitedStorage"]
+# declarativeNetRequestWithHostAccess (0.3.3, no new warning with <all_urls>): the phone view drops
+# X-Frame-Options and CSP from the site's frames, in its own tab only.
+REVIEWED_PERMISSIONS = ["activeTab", "alarms", "declarativeNetRequestWithHostAccess", "nativeMessaging", "scripting",
+                        "sidePanel", "storage", "unlimitedStorage"]
 REVIEWED_HOSTS = ["<all_urls>"]
 
 

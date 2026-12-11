@@ -99,7 +99,10 @@
     "message": "Project folder"
   },
   "folderPlaceholder": {
-    "message": "/path/to/the/site"
+    "message": "Search your projects or type a folder"
+  },
+  "projectsLabel": {
+    "message": "T3 Code projects"
   },
   "folderUse": {
     "message": "Use"
@@ -225,5 +228,41 @@
   },
   "welcomeApp": {
     "message": "Sending comments to your agent"
+  },
+  "phoneView": {
+    "message": "Phone view"
+  },
+  "computerView": {
+    "message": "Computer view"
+  },
+  "commandPhone": {
+    "message": "Switch between the computer and the phone view"
+  },
+  "phoneNoPage": {
+    "message": "There is no page to show here. Go back to the site and switch to the phone view from the side panel."
+  },
+  "statusToPublish": {
+    "message": "To publish"
+  },
+  "statusPublishing": {
+    "message": "Publishing"
+  },
+  "pendingNote": {
+    "message": "Done in the code, waiting to be published."
+  },
+  "preview": {
+    "message": "Preview"
+  },
+  "previewEnlarge": {
+    "message": "Click to enlarge"
+  },
+  "publishOne": {
+    "message": "Publish 1 change"
+  },
+  "publishMany": {
+    "message": "Publish $1 changes"
+  },
+  "notPublished": {
+    "message": "Not published: $1"
   }
 }

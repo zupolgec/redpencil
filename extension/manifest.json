@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "redpencil",
-  "version": "0.3.1",
+  "version": "0.3.11",
   "description": "__MSG_description__",
   "default_locale": "en",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzZLuGn33vNyQdO4jZauIvoREK8DxRuHJ4qUOi9/QV0RCbb8jMSfErNIkuySub+odFoaGxvCYqUwwSfJMNt+fl0Fd8NrNw+949VyUZSyLvwRN/uPU0A3gBBFhqRtcznlyTW38vGSAZVtXHPANVGwodfA/chA66s/1PSgsC8up35Mt4Olo3g/S6qTpO3sLcwtnvsvbzu1GVBvoiwRPdZQuMp07EeNQU/HF//XspqrpvONT92XnBzYQ3z1JyfMvRpJYieBFQeH93k2g7KlW/d3ICDJQsZGiYl6Oa2BMtChzADVLccmn9A83YOpH+mvWaV9WntSIVM6uBplLBvQD9cYK4wIDAQAB",
@@ -18,16 +18,14 @@
     "unlimitedStorage",
     "sidePanel",
     "nativeMessaging",
-    "activeTab"
+    "activeTab",
+    "declarativeNetRequestWithHostAccess"
   ],
   "host_permissions": [
     "<all_urls>"
   ],
   "background": {
     "service_worker": "background.js"
-  },
-  "side_panel": {
-    "default_path": "sidepanel.html"
   },
   "action": {
     "default_title": "__MSG_actionTitle__",
@@ -42,6 +40,10 @@
     "box": {
       "suggested_key": { "default": "Alt+Shift+B" },
       "description": "__MSG_commandBox__"
+    },
+    "phone": {
+      "suggested_key": { "default": "Alt+Shift+P" },
+      "description": "__MSG_commandPhone__"
     }
   }
 }

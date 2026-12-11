@@ -23,35 +23,67 @@ const changeComments = (origin, fn) => serial(async () => {
   await chrome.storage.local.set({ [KEY(origin)]: list });
   return list;
 });
+// the phone view: the tab shows phone.html?url=<page>, the page in a phone-sized frame
+const PHONE_PAGE = chrome.runtime.getURL("phone.html");
+const isPhone = tab => !!tab.url && tab.url.startsWith(PHONE_PAGE + "?");
+const pageUrl = tab => isPhone(tab) ? new URL(tab.url).searchParams.get("url") || "" : tab.url;
 const tabsOf = async origin => (await chrome.tabs.query({})).filter(tab => {
-  try { return new URL(tab.url).origin === origin; } catch { return false; }
+  try { return new URL(pageUrl(tab)).origin === origin; } catch { return false; }
 });
+
+// ---- the side panel belongs to tabs: it shows in the tabs of the sites that are on and in those
+// where the icon opened it, bound to the tab (sidepanel.html?tab=<id>). There is no panel for the
+// whole window (no default_path in the manifest), so another tab hides it and coming back shows it
+// again. Chrome forgets a tab's options when the tab closes. Not awaited: the icon and the pin set
+// them right before sidePanel.open, in the same user gesture.
+chrome.sidePanel.setOptions({ enabled: false }).catch(() => {});
+const panelOn = tabId => chrome.sidePanel.setOptions({ tabId, path: "sidepanel.html?tab=" + tabId, enabled: true }).catch(() => {});
+const panelOff = tabId => chrome.sidePanel.setOptions({ tabId, enabled: false }).catch(() => {});
+function openPanel(tabId) {
+  panelOn(tabId);
+  try { chrome.sidePanel.open({ tabId }).catch(() => {}); } catch {}
+}
 
 // ---- turning a site on and off
 async function enable(origin, tabId) {
   const id = scriptId(origin);
-  if (!(await chrome.scripting.getRegisteredContentScripts({ ids: [id] })).length) {
-    await chrome.scripting.registerContentScripts([{ id, matches: [origin + "/*"], js: ["overlay.js"], runAt: "document_idle", persistAcrossSessions: true }]);
-  }
+  // in every frame: the overlay itself stays only in the top one and in the phone view's frame
+  const [have] = await chrome.scripting.getRegisteredContentScripts({ ids: [id] });
+  if (!have) {
+    await chrome.scripting.registerContentScripts([{ id, matches: [origin + "/*"], js: ["overlay.js"], runAt: "document_idle", allFrames: true, persistAcrossSessions: true }]);
+  } else if (!have.allFrames) await chrome.scripting.updateContentScripts([{ id, allFrames: true }]);
   await patchSite(origin, { on: true });
   const ids = tabId != null ? [tabId] : (await tabsOf(origin)).map(tab => tab.id);
+  for (const tab of await tabsOf(origin)) panelOn(tab.id);
+  if (tabId != null) panelOn(tabId);
   for (const id of ids) await chrome.scripting.executeScript({ target: { tabId: id }, files: ["overlay.js"] }).catch(() => {});
   fromRegistry(origin);
 }
 
+// a tab that goes to a site that is on gets the panel; going elsewhere keeps it (it stays with the tab)
+chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
+  if (!info.url) return;
+  let origin;
+  try { origin = new URL(pageUrl(tab)).origin; } catch { return; }
+  if (((await getSites())[origin] || {}).on) panelOn(tabId);
+});
+
 async function disable(origin) {
   await chrome.scripting.unregisterContentScripts({ ids: [scriptId(origin)] }).catch(() => {});
   await patchSite(origin, { on: false });
-  for (const tab of await tabsOf(origin)) chrome.tabs.sendMessage(tab.id, { type: "off" }).catch(() => {});
+  for (const tab of await tabsOf(origin)) {
+    chrome.tabs.sendMessage(tab.id, { type: "off" }).catch(() => {});
+    panelOff(tab.id);
+  }
 }
 
-// the icon: the side panel opens and the site turns on. The panel opens while this is still the
-// user's click, before any await (Chrome allows it only during a user gesture). If the app on this
-// computer can't be used, the welcome page says what to do (once per browser session).
+// the icon: the side panel opens in this tab and the site turns on. The panel opens while this is
+// still the user's click, before any await (Chrome allows it only during a user gesture). If the app
+// on this computer can't be used, the welcome page says what to do (once per browser session).
 function onIcon(tab) {
-  chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+  openPanel(tab.id);
   let origin = null;
-  try { origin = new URL(tab.url).origin; } catch {}
+  try { origin = new URL(pageUrl(tab)).origin; } catch {}
   if (origin && /^https?:/.test(origin)) enable(origin, tab.id).catch(() => {});
   (async () => {
     const s = usable() ? hostState() : await hello();
@@ -70,14 +102,40 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
 
 chrome.commands.onCommand.addListener(async (command, tab) => {
   if (command === "box" && tab) chrome.tabs.sendMessage(tab.id, { type: "box" }).catch(() => {});
+  if (command === "phone" && tab) togglePhone(tab.id).catch(() => {});
 });
+
+// ---- the phone view: the page in a 390 px frame of phone.html, in the same tab. Many sites refuse
+// to be framed (X-Frame-Options, CSP frame-ancestors): for that tab only, a session rule drops those
+// headers from the frames of the site's host. It goes when the tab leaves the phone view.
+async function togglePhone(tabId) {
+  const tab = await chrome.tabs.get(tabId);
+  if (isPhone(tab)) return chrome.tabs.update(tabId, { url: pageUrl(tab) });
+  if (!/^https?:/.test(tab.url || "")) return;
+  await chrome.tabs.update(tabId, { url: PHONE_PAGE + "?url=" + encodeURIComponent(tab.url) });
+}
+async function allowFrame(tabId, url) {
+  const host = new URL(url).hostname;
+  await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [tabId], addRules: [{
+    id: tabId, priority: 1,
+    action: { type: "modifyHeaders", responseHeaders: [
+      { header: "x-frame-options", operation: "remove" }, { header: "content-security-policy", operation: "remove" }] },
+    condition: { tabIds: [tabId], resourceTypes: ["sub_frame"], requestDomains: [host] },
+  }] });
+}
+const leavePhone = tabId => {
+  chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [tabId] }).catch(() => {});
+  chrome.storage.session.remove("phone:" + tabId).catch(() => {});
+};
+chrome.tabs.onRemoved.addListener(leavePhone);
+chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.url && !info.url.startsWith(PHONE_PAGE + "?")) leavePhone(tabId); });
 
 // ---- the local host
 // PROTOCOL is the version of the messages with the app (docs/protocollo-host.md); MIN_HOST the
 // oldest app protocol this extension works with. The app answers hello with its own and the oldest
 // extension protocol it serves (`min`): whichever side is behind is the one to update.
 const PROTOCOL = 1, MIN_HOST = 1, VERSION = chrome.runtime.getManifest().version;
-const REQUESTS = ["hello", "site", "suggest", "check", "threads", "send", "watch", "undo"];
+const REQUESTS = ["hello", "site", "suggest", "check", "threads", "send", "watch", "undo", "publish"];
 
 // the last lines about the app, for "Copy diagnostics"
 const logLines = [];
@@ -195,7 +253,10 @@ async function watch() {
   try { await request("watch", { folders }, 10000); watching = k; } catch {}
 }
 
-async function onOutcome({ id, status, reply }) {
+// a change done in the folder of a site served from elsewhere: it shows on the site after a deploy
+const toPublish = c => c.status === "done" && c.live === false;
+
+async function onOutcome({ id, status, reply, live, preview }) {
   if (!["working", "done", "answered", "undone"].includes(status)) return;
   const all = await chrome.storage.local.get(null);
   for (const [k, list] of Object.entries(all)) {
@@ -206,10 +267,17 @@ async function onOutcome({ id, status, reply }) {
       if (c.id !== id) return c;
       was = c.status;
       const { undoAsked, ...rest } = c;
-      return { ...rest, status, reply: status === "undone" ? c.reply ?? reply ?? null : reply ?? c.reply ?? null };
+      const next = { ...rest, status, reply: status === "undone" ? c.reply ?? reply ?? null : reply ?? c.reply ?? null };
+      if (status !== "working") delete next.publishing;
+      if (status === "done") {  // live false: done in the code, not on the site yet (with a preview of it)
+        next.live = live !== false;
+        delete next.preview;
+        if (!next.live && preview) next.preview = preview;
+      }
+      return next;
     }));
     const c = updated.find(x => x.id === id);
-    if (c && (status === "done" || (status === "undone" && was !== "undone"))) reloadPage(origin, c.page);
+    if (c && ((status === "done" && c.live !== false) || (status === "undone" && was !== "undone"))) reloadPage(origin, c.page);
   }
   watch();
 }
@@ -219,7 +287,7 @@ async function reloadPage(origin, page) {
   const site = (await getSites())[origin] || {};
   if (site.reload === false) return;
   for (const tab of await tabsOf(origin)) {
-    const u = new URL(tab.url);
+    const u = new URL(pageUrl(tab));
     if (u.pathname + u.search !== page) continue;
     chrome.tabs.sendMessage(tab.id, { type: "reload" }).catch(() => chrome.tabs.reload(tab.id));
   }
@@ -279,7 +347,7 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
 });
 
 // ---- sending comments to a T3 thread
-const wire = ({ folder, undoAsked, ...c }) => c;  // only ours: what to watch
+const wire = ({ folder, undoAsked, live, preview, publishing, ...c }) => c;  // only ours (the host keeps its own)
 async function send(origin, ids) {
   if (!usable() && !(await hello()).ok) return { ok: false, error: t("errNoHost") };
   const site = (await getSites())[origin] || {};
@@ -322,6 +390,24 @@ async function undo(origin, id) {
   return { ok: true, asked: !!r.asked };
 }
 
+// ---- publishing: the agent deploys the changes waiting for it, the way the project does it
+async function publish(origin, ids) {
+  if (!usable() && !(await hello()).ok) return { ok: false, error: t("errNoHost") };
+  const groups = new Map();  // one request per folder and thread
+  for (const c of (await getComments(origin)).filter(c => ids.includes(c.id) && toPublish(c) && c.folder)) {
+    const k = c.folder + "\n" + (c.thread || "");
+    groups.set(k, [...(groups.get(k) || []), c]);
+  }
+  if (!groups.size) return { ok: true };
+  for (const list of groups.values()) {
+    const { folder, thread } = list[0], these = list.map(c => c.id);
+    try { await request("publish", { folder, origin, thread: thread || null, ids: these }); } catch (e) { return { ok: false, error: e.message }; }
+    await changeComments(origin, l => l.map(c => these.includes(c.id) ? { ...c, status: "working", publishing: true } : c));
+  }
+  watch();
+  return { ok: true };
+}
+
 // ---- screenshot of a part of the visible tab
 async function crop(url, r, vw) {
   const bmp = await createImageBitmap(await (await fetch(url)).blob());
@@ -339,7 +425,8 @@ async function crop(url, r, vw) {
 }
 
 // ---- messages from the overlay (content script) and the side panel
-const senderOrigin = sender => { try { return new URL(sender.tab ? sender.tab.url : sender.url).origin; } catch { return null; } };
+// the frame's own address: in the phone view the overlay is in a frame of phone.html
+const senderOrigin = sender => { try { return new URL(sender.url || sender.tab.url).origin; } catch { return null; } };
 const fromUs = sender => sender.id === chrome.runtime.id && (sender.url || "").startsWith(chrome.runtime.getURL(""));  // our pages, not a site
 const passThrough = (type, payload) => request(type, payload).then(r => r, e => ({ ok: false, error: e.message }));
 
@@ -366,6 +453,7 @@ const handlers = {
     return { ok: true };
   },
   undo: ({ origin, id }, sender) => fromUs(sender) ? undo(origin, id) : { ok: false },
+  publish: ({ origin, ids }, sender) => fromUs(sender) ? publish(origin, ids) : { ok: false },
   async site({ origin, patch }, sender) {
     if (!fromUs(sender)) return { ok: false };
     const allowed = ["folder", "folderName", "target", "reload"];
@@ -383,10 +471,22 @@ const handlers = {
   async disable({ origin }, sender) { if (fromUs(sender)) await disable(origin); return { ok: true }; },
   async shot({ rect, vw }, sender) {
     if (!sender.tab || !sender.tab.active) return null;  // only what is on screen can be captured
+    if (sender.frameId) {  // the phone's frame: where phone.html put it in the tab
+      const k = "phone:" + sender.tab.id, at = (await chrome.storage.session.get(k))[k];
+      if (!at || !isPhone(sender.tab)) return null;
+      rect = { ...rect, x: rect.x + at.x, y: rect.y + at.y };
+      vw = at.vw;
+    }
     try { return await crop(await chrome.tabs.captureVisibleTab(sender.tab.windowId, { format: "png" }), rect, vw); } catch { return null; }
   },
-  focus(msg, sender) {  // a pin was clicked: bring the panel up (Chrome may refuse it outside the icon's click)
-    if (sender.tab) chrome.sidePanel.open({ windowId: sender.tab.windowId }).catch(() => {});
+  async phone({ tabId }, sender) { if (fromUs(sender)) await togglePhone(tabId); return { ok: true }; },
+  async phoneFrame({ url }, sender) {  // phone.html, before it loads the page in its frame
+    if (!fromUs(sender) || !sender.tab || !/^https?:/.test(url)) return { ok: false };
+    await allowFrame(sender.tab.id, url);
+    return { ok: true };
+  },
+  focus(msg, sender) {  // a pin was clicked: the panel opens on it (see the listener below)
+    if (sender.tab) chrome.storage.session.set({ focus: { tabId: sender.tab.id, id: msg.id } });
     return null;
   },
 };
@@ -394,20 +494,25 @@ const handlers = {
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   const h = msg && handlers[msg.type];
   if (!h) return;
+  // a pin's click lets us open the panel, but only right now: after an await Chrome refuses it
+  if (msg.type === "focus" && sender.tab) openPanel(sender.tab.id);
   Promise.resolve().then(() => h(msg, sender)).then(reply, e => reply({ ok: false, error: e.message }));
   return true;
 });
 
 // ---- the badge on the icon, per tab: how many comments of the tab's site are still open, red while
-// some are with the agent, grey if only saved; a check mark once they're all done or answered
-const BADGE = { agent: "#d93025", saved: "#6b6b6b", done: "#1e8e3e" };
+// some are with the agent, grey if only saved; amber with the changes waiting to be published; a check
+// mark once they're all done (and on the site) or answered
+const BADGE = { agent: "#d93025", saved: "#6b6b6b", done: "#1e8e3e", publish: "#b25e00" };
 async function updateBadge(tab) {
   let origin;
-  try { origin = new URL(tab.url).origin; } catch { origin = null; }
+  try { origin = new URL(pageUrl(tab)).origin; } catch { origin = null; }
   const list = origin && /^https?:/.test(origin) ? await getComments(origin) : [];
   const open = list.filter(c => c.status === "saved" || c.status === "sent" || c.status === "working");
   let text = "", color = BADGE.saved;
+  const pending = list.filter(toPublish);
   if (open.length) { text = String(open.length); color = open.some(c => c.status !== "saved") ? BADGE.agent : BADGE.saved; }
+  else if (pending.length) { text = String(pending.length); color = BADGE.publish; }
   else if (list.some(c => c.status === "done" || c.status === "answered")) { text = "✓"; color = BADGE.done; }
   await chrome.action.setBadgeText({ tabId: tab.id, text }).catch(() => {});
   await chrome.action.setBadgeBackgroundColor({ tabId: tab.id, color }).catch(() => {});

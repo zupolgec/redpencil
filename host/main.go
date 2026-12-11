@@ -16,7 +16,7 @@ import (
 const usage = `redpencil %s: the bridge between the redpencil extension and your agent.
 
 Usage:
-  redpencil open <page.html | folder> [--port N] [--thread ID] [--no-browser] [--idle SECONDS]
+  redpencil open <page.html | folder> [--port N] [--thread ID] [--prompt FILE] [--no-browser] [--idle SECONDS]
   redpencil close <page.html | folder>
   redpencil install [--extension-id ID]... [--dir DIR]
   redpencil uninstall [--dir DIR]

@@ -3,6 +3,10 @@
 // page keeps its layout. Select text and press Comment, right-click anything (Alt+right-click for
 // the browser's menu), or drag a box; numbered pins mark the comments with their status.
 (() => {
+  // in a frame only as the page of the phone view (phone.html of this extension, around it)
+  const PHONE = window !== top;
+  if (PHONE && !(window.parent === top && location.ancestorOrigins.length === 1
+    && location.ancestorOrigins[0] === chrome.runtime.getURL("").replace(/\/$/, ""))) return;
   if (window.__redpencil) return;  // this script's own world: once per page
   window.__redpencil = true;
 
@@ -19,6 +23,7 @@
     spin: '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',
     answer: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
     x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+    upload: '<path d="M12 13v8"/><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="m8 17 4-4 4 4"/>',
     send: '<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/>',
   };
   const ic = (n, size = 14) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
@@ -26,16 +31,17 @@
   const CSS_TEXT = `
   :host{all:initial}
   *{box-sizing:border-box}
-  .layer{--accent:#d93025;--accent-soft:#fdecea;--done:#1e8e3e;--answer:#6d4fc2;--bg:#fff;--fg:#1f1f1f;--muted:#6b6b6b;--line:#e6e4e0;--field:#faf9f7;--shadow:0 10px 30px rgba(20,16,12,.16),0 1px 3px rgba(20,16,12,.12);
+  .layer{--accent:#d93025;--accent-soft:#fdecea;--done:#1e8e3e;--pending:#b25e00;--on-pending:#fff;--answer:#6d4fc2;--bg:#fff;--fg:#1f1f1f;--muted:#6b6b6b;--line:#e6e4e0;--field:#faf9f7;--shadow:0 10px 30px rgba(20,16,12,.16),0 1px 3px rgba(20,16,12,.12);
     position:fixed;inset:0;pointer-events:none;font:13px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--fg);-webkit-font-smoothing:antialiased}
-  @media (prefers-color-scheme:dark){.layer{--accent:#f2665a;--accent-soft:#3a201d;--done:#4cc27a;--answer:#a08ce8;--bg:#232220;--fg:#ecebe8;--muted:#a3a19c;--line:#3a3835;--field:#1b1a19;--shadow:0 12px 34px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4)}}
+  @media (prefers-color-scheme:dark){.layer{--accent:#f2665a;--accent-soft:#3a201d;--done:#4cc27a;--pending:#e8a23d;--on-pending:#1b1a19;--answer:#a08ce8;--bg:#232220;--fg:#ecebe8;--muted:#a3a19c;--line:#3a3835;--field:#1b1a19;--shadow:0 12px 34px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4)}}
   button{font:inherit;color:inherit;cursor:pointer}
   .pin{pointer-events:auto;position:absolute;display:grid;place-items:center;min-width:22px;height:22px;padding:0 6px;border-radius:11px 11px 11px 3px;border:1.5px solid var(--accent);background:var(--bg);color:var(--accent);font:700 11px/1 ui-sans-serif,system-ui,sans-serif;box-shadow:0 2px 6px rgba(0,0,0,.18);transform:translate(-2px,-100%);transition:transform .12s}
   .pin:hover{transform:translate(-2px,-100%) scale(1.08)}
   .pin[data-status=sent],.pin[data-status=working]{background:var(--accent);color:#fff}
-  .pin[data-status=working]::after{content:"";position:absolute;inset:-4px;border-radius:inherit;border:2px solid transparent;border-top-color:var(--accent);border-right-color:var(--accent);animation:spin .8s linear infinite}
+  .pin[data-status=working] svg{animation:spin .8s linear infinite}
   .pin[data-status=done]{background:var(--done);border-color:var(--done);color:#fff}
   .pin[data-status=answered]{background:var(--answer);border-color:var(--answer);color:#fff}
+  .pin[data-live=false]{background:var(--pending);border-color:var(--pending);color:var(--on-pending)}
   .pin svg{display:block}
   .pin[data-outdated=true]{border-style:dashed;opacity:.7}
   .original{position:absolute;border-radius:6px;overflow:hidden;background:var(--bg);box-shadow:0 0 0 2px var(--fg),var(--shadow)}
@@ -44,6 +50,7 @@
   @keyframes spin{to{transform:rotate(360deg)}}
   .area{position:absolute;border:1.5px dashed var(--accent);background:color-mix(in srgb,var(--accent) 7%,transparent);border-radius:4px}
   .area[data-status=done]{border-color:var(--done);background:none}
+  .area[data-live=false]{border-color:var(--pending)}
   .mark{position:absolute;border:2px solid var(--accent);border-radius:5px;box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 18%,transparent);transition:opacity .4s}
   #comment-btn{pointer-events:auto;position:absolute;display:none;align-items:center;gap:6px;padding:6px 11px 6px 9px;border:0;border-radius:8px;background:var(--fg);color:var(--bg);font-weight:600;box-shadow:var(--shadow)}
   #comment-btn.on{display:inline-flex}
@@ -129,9 +136,36 @@
     return r;
   };
 
+  // a box keeps to the element it was drawn over, so it follows the content when the layout moves
+  // (a wider window, the side panel, the phone view): the element under the box that fits it best
+  // (intersection over union), from the one under its centre up to the body. Its offset and size are
+  // fractions of that element's box: a box around a column that gets narrower gets narrower with it
+  const anchorOf = b => {
+    const top = document.elementsFromPoint(b.left + b.width / 2, b.top + b.height / 2).find(n => n !== hostEl && !hostEl.contains(n));
+    let best = null, score = 0;
+    for (let el = top; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+      const r = el.getBoundingClientRect();
+      const iw = Math.min(r.right, b.right) - Math.max(r.left, b.left), ih = Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top);
+      if (iw <= 0 || ih <= 0) continue;
+      const i = iw * ih, s = i / (r.width * r.height + b.width * b.height - i);
+      if (s > score) { score = s; best = [el, r]; }
+    }
+    if (!best) return null;
+    const [el, r] = best, f = n => Math.round(n * 10000) / 10000;
+    return { selector: path(el), x: f((b.left - r.left) / r.width), y: f((b.top - r.top) / r.height), w: f(b.width / r.width), h: f(b.height / r.height) };
+  };
+  // where a box is now (viewport px): from its anchor, or where it was drawn when the anchor is gone
+  const areaRect = c => {
+    const a = c.anchor, el = a && find(a);
+    const r = el && el.getBoundingClientRect();
+    if (r && r.width && r.height) return new DOMRect(r.left + a.x * r.width, r.top + a.y * r.height, a.w * r.width, a.h * r.height);
+    return new DOMRect(c.area.x - scrollX, c.area.y - scrollY, c.area.w, c.area.h);
+  };
+  const scrollToArea = (c, behavior) => scrollTo({ top: areaRect(c).top + scrollY - innerHeight / 3, behavior });
+
   // where a comment is on screen (viewport px), or null
   const rectOf = c => {
-    if (c.area) return new DOMRect(c.area.x - scrollX, c.area.y - scrollY, c.area.w, c.area.h);
+    if (c.area) return areaRect(c);
     const el = find(c);
     if (!el) return null;
     const r = rangeOf(el, c.quote);
@@ -153,8 +187,10 @@
   };
 
   // ---- pins and highlights
-  const PIN_ICON = { working: null, done: "check", answered: "answer" };
+  const PIN_ICON = { working: "spin", done: "check", answered: "answer" };
   const CHANGED = ["done", "answered"];  // there is an "original" to look back at
+  // done in the code of a site served from elsewhere: on the site after a deploy (with a preview of it)
+  const waiting = c => c.status === "done" && c.live === false;
   let dlgTarget = null;  // the spot of the open dialog, outlined while writing
   // outdated: the quoted text or the element is no longer on the page (the comment stays)
   const isOutdated = c => {
@@ -184,21 +220,26 @@
       if (c.area) {
         const a = document.createElement("div");
         a.className = "area"; a.dataset.status = c.status;
+        if (waiting(c)) a.dataset.live = "false";
         Object.assign(a.style, { left: b.left + "px", top: b.top + "px", width: b.width + "px", height: b.height + "px" });
         marksEl.appendChild(a);
       }
       const p = document.createElement("button");
       p.type = "button"; p.className = "pin"; p.dataset.id = c.id; p.dataset.status = c.status;
       p.title = c.text; p.setAttribute("aria-label", `${i + 1}. ${c.text}`);
-      p.innerHTML = PIN_ICON[c.status] ? ic(PIN_ICON[c.status], 12) : String(i + 1);
+      if (waiting(c)) { p.dataset.live = "false"; p.title = t("statusToPublish") + " · " + c.text; }
+      const icon = waiting(c) ? "upload" : PIN_ICON[c.status];
+      p.innerHTML = icon ? ic(icon, 12) : String(i + 1);
       p.style.left = Math.min(Math.max(b.right - 4, 4), innerWidth - 30) + "px";
       p.style.top = Math.max(b.top, 24) + "px";
       if (outdated.includes(c.id)) { p.dataset.outdated = "true"; p.title = t("outdated") + " · " + c.text; }
-      // a long press shows the original, a click opens the comment in the panel
+      // a long press shows the original (or the preview of a change not on the site yet), a click opens
+      // the comment in the panel
       let timer = 0, held = false;
       const release = () => { clearTimeout(timer); if (held) original(c.id, false); };
-      if (c.shot && CHANGED.includes(c.status)) {
-        p.onpointerdown = () => { held = false; clearTimeout(timer); timer = setTimeout(() => { held = true; original(c.id, true); }, 350); };
+      const kind = waiting(c) && c.preview ? "preview" : c.shot && CHANGED.includes(c.status) ? "original" : null;
+      if (kind) {
+        p.onpointerdown = () => { held = false; clearTimeout(timer); timer = setTimeout(() => { held = true; original(c.id, true, kind); }, 350); };
         p.onpointerup = p.onpointerleave = p.onpointercancel = release;
       }
       p.onclick = () => {
@@ -262,11 +303,11 @@
     place();
     if (reloadAfter) location.reload();
   };
-  // spot: {el, quote, area}; text: a draft to restore
+  // spot: {el, quote, area, anchor}; text: a draft to restore
   const ask = async (spot, text = "") => {
     closeDialog();
     const el = spot.el || document.body;
-    dlgTarget = () => spot.area ? rectOf({ area: spot.area }) : (spot.quote && rangeOf(el, spot.quote) || el).getBoundingClientRect();
+    dlgTarget = () => spot.area ? rectOf({ area: spot.area, anchor: spot.anchor }) : (spot.quote && rangeOf(el, spot.quote) || el).getBoundingClientRect();
     const b0 = dlgTarget();
     const shot = text ? null : await shoot(b0);
     const d = document.createElement("div");
@@ -295,7 +336,7 @@
     pos();
     place();
     // what is being written survives a reload or a crash of the page
-    const keep = () => { try { sessionStorage.setItem(DRAFT, JSON.stringify({ page: here, selector: path(el), quote: spot.quote || null, area: spot.area || null, text: ta.value })); } catch {} };
+    const keep = () => { try { sessionStorage.setItem(DRAFT, JSON.stringify({ page: here, selector: path(el), quote: spot.quote || null, area: spot.area || null, anchor: spot.anchor || null, text: ta.value })); } catch {} };
     keep();
     ta.addEventListener("input", keep);
     const submit = async send => {
@@ -304,7 +345,7 @@
       const comment = { id: newId(), origin: ORIGIN, page: here, title: document.title, quote: spot.quote || null,
         element: el === document.body ? null : describe(el), selector: el === document.body ? null : path(el), area: spot.area || null,
         viewport: { w: innerWidth, h: innerHeight }, text, created: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
-        status: "saved", reply: null, thread: null, shot };
+        status: "saved", reply: null, thread: null, shot, ...(spot.anchor ? { anchor: spot.anchor } : {}), ...(PHONE ? { view: "phone" } : {}) };
       let r = null;
       try { r = await chrome.runtime.sendMessage({ type: "save", comment }); } catch {}
       if (!r || !r.ok) {  // stays open: nothing gets lost
@@ -401,21 +442,22 @@
       if (!b || b.width < 4 || b.height < 4) return;
       let el = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
       if (!el || el === hostEl) el = document.body;
-      ask({ el, area: { x: Math.round(b.left + scrollX), y: Math.round(b.top + scrollY), w: Math.round(b.width), h: Math.round(b.height) } });
+      ask({ el, area: { x: Math.round(b.left + scrollX), y: Math.round(b.top + scrollY), w: Math.round(b.width), h: Math.round(b.height) }, anchor: anchorOf(b) });
     };
   };
 
   // ---- the page reloads after a change, but never under an open dialog
   const reloadSoon = () => { if (dlg) reloadAfter = true; else location.reload(); };
 
-  // "hold to see original": the screenshot taken with the comment, over the spot as it is now
-  const original = (id, on) => {
+  // "hold to see original": the screenshot taken with the comment, over the spot as it is now; or the
+  // agent's preview of a change that is not on the site yet
+  const original = (id, on, kind = "original") => {
     root.querySelectorAll(".original").forEach(n => n.remove());
-    const c = items.find(x => x.id === id);
-    if (!on || !c || !c.shot) return;
+    const c = items.find(x => x.id === id), src = c && (kind === "preview" ? c.preview : c.shot);
+    if (!on || !src) return;
     let b = rectOf(c);
     if (b && (b.bottom < 0 || b.top > innerHeight)) {
-      if (c.area) scrollTo({ top: c.area.y - innerHeight / 3, behavior: "instant" });
+      if (c.area) scrollToArea(c, "instant");
       else find(c).scrollIntoView({ block: "center", behavior: "instant" });
       b = rectOf(c);
     }
@@ -426,9 +468,9 @@
     d.className = "original";
     Object.assign(d.style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" });
     const im = document.createElement("img");
-    im.alt = ""; im.src = c.shot;
+    im.alt = ""; im.src = src;
     const label = document.createElement("span");
-    label.className = "label"; label.textContent = t("original");
+    label.className = "label"; label.textContent = t(kind === "preview" ? "preview" : "original");
     d.append(im, label);
     layer.appendChild(d);
   };
@@ -438,7 +480,7 @@
     const c = items.find(x => x.id === id);
     if (!c) return;
     const el = find(c);
-    if (c.area) scrollTo({ top: c.area.y - innerHeight / 3, behavior: "smooth" });
+    if (c.area) scrollToArea(c, "smooth");
     else if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
     setTimeout(() => {
       const b = rectOf(c);
@@ -463,7 +505,7 @@
   const onMessage = (msg, sender, reply) => {
     if (dead || !msg) return;
     if (msg.type === "state") reply({ outdated });
-    else if (msg.type === "original") original(msg.id, msg.on);
+    else if (msg.type === "original") original(msg.id, msg.on, msg.kind);
     else if (msg.type === "box") startBox();
     else if (msg.type === "reload") reloadSoon();
     else if (msg.type === "show") show(msg.id);
@@ -481,7 +523,10 @@
     if (!moTimer) moTimer = setTimeout(() => { moTimer = 0; placeSoon(); }, 200);
   }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
   // pages that change address by themselves (history API)
-  setInterval(() => { if (!dead && pageOf() !== here) { here = pageOf(); closeDialog(); load(); } }, 700);
+  // in the phone view, phone.html follows the address and the title of the page
+  const tellPhone = () => { if (PHONE && !dead) chrome.runtime.sendMessage({ type: "here", url: location.href, title: document.title }).catch(() => {}); };
+  tellPhone();
+  setInterval(() => { if (!dead && pageOf() !== here) { here = pageOf(); closeDialog(); load(); tellPhone(); } }, 700);
 
   // a draft left by a reload comes back
   const restore = () => {
@@ -490,7 +535,7 @@
     if (!d || d.page !== here) return;
     let el = null;
     try { el = d.selector ? document.querySelector(d.selector) : null; } catch {}
-    ask({ el: el || document.body, quote: d.quote, area: d.area }, d.text);
+    ask({ el: el || document.body, quote: d.quote, area: d.area, anchor: d.anchor }, d.text);
   };
   load().then(restore);
 })();

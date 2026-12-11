@@ -1,6 +1,6 @@
 """The extension with the real host (host/, built with Go) and a fake t3: the comment reaches a
 T3 thread with its instructions, lands in the project folder, and the agent's outcomes come back."""
-import json, shutil, subprocess
+import json, re, shutil, subprocess
 
 import pytest
 from playwright.sync_api import expect
@@ -208,3 +208,47 @@ def test_undo_after_a_later_edit_asks_the_agent(real):
     ext.outcome(c["id"], "undone", "Put the old title back")  # the agent did it
     expect(card).to_have_attribute("data-status", "undone", timeout=5000)
     page.wait_for_function("window.__mark === undefined", timeout=5000)
+
+
+def test_publish_a_change_made_for_a_site_served_elsewhere(real):
+    """done with live false: no reload, the card waits with the preview; Publish asks the thread to
+    deploy; done with live true reloads the page."""
+    ext = real
+    page = ext.page("/")
+    panel = ext.panel(page)
+    pick_folder(ext, panel)
+    page.locator("#title").click(button="right")
+    ov(page).locator(".dialog textarea").fill("Better title")
+    ov(page).locator(".dialog textarea").press("ControlOrMeta+Enter")
+    expect(ov(page).locator(".pin")).to_have_attribute("data-status", "sent", timeout=10000)
+    [c] = ext.comments()
+    card = panel.locator(f'.card[data-id="{c["id"]}"]')
+    ext.outcome(c["id"], "working")
+    expect(card).to_have_attribute("data-status", "working", timeout=5000)
+    previews = ext.source / ".review" / "previews"
+    previews.mkdir()
+    page.locator("#title").screenshot(path=str(previews / f"{c['id']}.png"))
+    page.evaluate("window.__mark = 1")
+    ext.outcome(c["id"], "done", "Renamed the title", live=False, preview=f".review/previews/{c['id']}.png")
+    expect(card).to_have_attribute("data-live", "false", timeout=5000)
+    expect(card.locator("img.preview")).to_have_attribute("src", re.compile("^data:image/png;base64,"))
+    expect(ov(page).locator(".pin")).to_have_attribute("data-live", "false")
+    s = stored(ext)[0]
+    assert s["live"] is False and s["preview"] == f".review/previews/{c['id']}.png"
+    assert "waiting to be published" in (ext.source / ".review" / "comments.md").read_text()
+    page.wait_for_timeout(800)
+    assert page.evaluate("window.__mark") == 1
+
+    panel.locator("#publish").click()
+    expect(card).to_have_attribute("data-status", "working", timeout=5000)
+    [ask] = [x for x in ext.t3_calls() if "Publish the changes" in x["stdin"]]
+    assert ask["argv"] == ["thread", "send", "t-new1", "-"] and c["id"] in ask["stdin"]
+    assert stored(ext)[0]["status"] == "working" and stored(ext)[0]["publishing"] is True
+
+    ext.outcome(c["id"], "done", "Published", live=True)
+    page.wait_for_function("window.__mark === undefined", timeout=5000)  # reloaded
+    expect(card).to_have_attribute("data-status", "done")
+    expect(card).not_to_have_attribute("data-live", "false")
+    expect(ov(page).locator(".pin")).to_have_attribute("data-status", "done")
+    s = stored(ext)[0]
+    assert s["live"] is True and "publishing" not in s and "preview" not in s

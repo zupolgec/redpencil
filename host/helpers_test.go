@@ -33,6 +33,7 @@ func setup(t *testing.T) string {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("T3CODE_HOME", "") // T3 Code's own state: under the test's HOME, never the real one
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "t3")
 	if err := os.WriteFile(bin, []byte(fakeT3), 0o755); err != nil {

@@ -99,7 +99,7 @@ func (h *host) send(req request) (map[string]any, error) {
 	if bin == "" {
 		return nil, userError("T3 Code is not installed on this computer: the comments are saved in the folder.")
 	}
-	message := agentMessage(folder, req.Origin, req.Comments)
+	message := agentMessage(folder, req.Origin, req.Comments) + ownerInstructions(folder, req.Origin)
 	var thread Thread
 	if req.Thread == nil || *req.Thread == "" {
 		title := threadTitle(req.Origin, req.Comments)

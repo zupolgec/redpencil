@@ -19,6 +19,17 @@ type Box struct {
 	H float64 `json:"h"`
 }
 
+// Anchor is the element an area was drawn over, and the area as fractions of
+// that element's box: the extension draws the area from it, so it follows the
+// content when the layout moves.
+type Anchor struct {
+	Selector string  `json:"selector"`
+	X        float64 `json:"x"`
+	Y        float64 `json:"y"`
+	W        float64 `json:"w"`
+	H        float64 `json:"h"`
+}
+
 // Size is the viewport the comment was made in.
 type Size struct {
 	W float64 `json:"w"`
@@ -35,6 +46,7 @@ type Comment struct {
 	Element  *string `json:"element"`
 	Selector *string `json:"selector"`
 	Area     *Box    `json:"area"`
+	Anchor   *Anchor `json:"anchor,omitempty"`
 	Viewport *Size   `json:"viewport"`
 	Text     string  `json:"text"`
 	Created  string  `json:"created"`
@@ -42,7 +54,15 @@ type Comment struct {
 	Reply    *string `json:"reply"`
 	Thread   *string `json:"thread"`
 	Shot     *string `json:"shot"`
+	View     string  `json:"view,omitempty"` // "phone": made in the extension's phone view
+	// set by the host from the agent's outcome: false when the change is done in
+	// the folder but the site is served from elsewhere (waiting to be published)
+	Live    *bool  `json:"live,omitempty"`
+	Preview string `json:"preview,omitempty"` // .review/previews/<id>.png, how the change looks
 }
+
+// waitingToPublish is a change done in the folder of a site served from elsewhere.
+func (c Comment) waitingToPublish() bool { return c.Status == "done" && c.Live != nil && !*c.Live }
 
 // Ids end up in file names: only short lowercase letters and digits.
 var validID = regexp.MustCompile(`^[a-z0-9]{1,32}$`)
@@ -52,6 +72,7 @@ const pngPrefix = "data:image/png;base64,"
 func reviewDir(folder string) string   { return filepath.Join(folder, ".review") }
 func storePath(folder string) string   { return filepath.Join(reviewDir(folder), "comments.json") }
 func outcomesDir(folder string) string { return filepath.Join(reviewDir(folder), "outcomes") }
+func previewsDir(folder string) string { return filepath.Join(reviewDir(folder), "previews") }
 func shotPath(id string) string        { return ".review/shots/" + id + ".png" }
 
 // record is a stored comment. Kept as a map so fields this host does not know
@@ -181,14 +202,21 @@ func isClosed(status string) bool {
 
 // markdown is comments.md: the same comments, for people and agents to read.
 func markdown(folder string, items []record) string {
-	open := 0
+	open, waiting := 0, 0
 	for _, r := range items {
 		if s, _ := r["status"].(string); !isClosed(s) {
 			open++
 		}
+		if toComment(r).waitingToPublish() {
+			waiting++
+		}
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Comments\n\nSource folder: `%s`. Open: %d.\n\n", folder, open)
+	fmt.Fprintf(&b, "# Comments\n\nSource folder: `%s`. Open: %d.", folder, open)
+	if waiting > 0 {
+		fmt.Fprintf(&b, " Done and waiting to be published: %d.", waiting)
+	}
+	b.WriteString("\n\n")
 	for i, r := range items {
 		describe(&b, i+1, toComment(r))
 	}
@@ -199,6 +227,9 @@ func describe(b *strings.Builder, n int, c Comment) {
 	status := c.Status
 	if status == "" {
 		status = "saved"
+	}
+	if c.waitingToPublish() {
+		status = "done, waiting to be published"
 	}
 	fmt.Fprintf(b, "## %d. %s (%s)\n\n", n, orPage(c.Page), status)
 	fmt.Fprintf(b, "- Id: %s\n", c.ID)
@@ -223,8 +254,14 @@ func describe(b *strings.Builder, n int, c Comment) {
 	if v := c.Viewport; v != nil {
 		fmt.Fprintf(b, "- Viewport: %.0f×%.0f px\n", v.W, v.H)
 	}
+	if c.View == "phone" {
+		b.WriteString("- View: phone\n")
+	}
 	if s := deref(c.Shot); s != "" {
 		fmt.Fprintf(b, "- Screenshot: %s\n", s)
+	}
+	if c.Preview != "" {
+		fmt.Fprintf(b, "- Preview: %s\n", c.Preview)
 	}
 	if s := deref(c.Thread); s != "" {
 		fmt.Fprintf(b, "- Thread: %s\n", s)
@@ -251,3 +288,8 @@ func orPage(s string) string {
 	}
 	return s
 }
+
+// maxPreview caps the preview image an agent attaches to a change that is not
+// live yet: it travels to the extension as a data URL, and Chrome takes at most
+// 1 MB per message from this program.
+const maxPreview = 700 << 10

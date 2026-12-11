@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-const version = "0.3.1"
+const version = "0.3.11"
 
 // protocol is the version of the messages between the extension and this
 // program; minProtocol is the oldest extension protocol it still serves. The
@@ -36,6 +36,7 @@ type request struct {
 	Comments []Comment       `json:"comments"`
 	Lang     string          `json:"lang"`
 	Comment  string          `json:"comment"` // undo: the comment's id
+	IDs      []string        `json:"ids"`     // publish: the comments' ids
 
 	// hello: what the extension speaks
 	Protocol     int      `json:"protocol"`
@@ -130,7 +131,12 @@ func (h *host) dispatch(req request) (map[string]any, error) {
 		return map[string]any{"version": version, "protocol": protocol, "min": minProtocol,
 			"t3": findT3() != "", "served": servedOrigins()}, nil
 	case "suggest":
-		return map[string]any{"folders": suggestFor(req.Origin)}, nil
+		folders := suggestFor(req.Origin)
+		t3, err := t3Projects()
+		if err != nil {
+			h.log.Printf("%v", err)
+		}
+		return map[string]any{"folders": folders, "projects": projectChoices(folders, t3)}, nil
 	case "site":
 		return siteInfo(req.Origin), nil
 	case "check":
@@ -148,6 +154,8 @@ func (h *host) dispatch(req request) (map[string]any, error) {
 		return map[string]any{}, nil
 	case "undo":
 		return h.undo(req)
+	case "publish":
+		return h.publish(req)
 	}
 	return nil, userError("This request is not supported by the installed redpencil.")
 }

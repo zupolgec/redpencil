@@ -1,6 +1,7 @@
 // redpencil side panel: the comments of the site in the tab (this page first, then the others),
 // where they go (project folder, new or existing T3 thread), and what the agent answered.
-// Opened by the icon; also works as sidepanel.html?tab=<id>, bound to that tab.
+// Opened as sidepanel.html?tab=<id>, bound to that tab (the panel belongs to the tab: background.js);
+// without ?tab it takes the active tab once.
 const t = (k, ...s) => chrome.i18n.getMessage(k, s.map(String)) || k;
 const $ = id => document.getElementById(id);
 const send = msg => chrome.runtime.sendMessage(msg).catch(e => ({ ok: false, error: e.message }));
@@ -16,11 +17,17 @@ const ICONS = {
   answer: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/>',
   eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+  phone: '<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>',
+  computer: '<rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>',
+  upload: '<path d="M12 13v8"/><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="m8 17 4-4 4 4"/>',
   link: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
 };
 const ic = (n, size = 15) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
 const STATUS = { saved: "statusSaved", sent: "statusSent", working: "statusWorking", done: "statusDone", answered: "statusAnswered", undone: "statusUndone" };
-const pinIcon = c => c.status === "done" ? ic("check", 11) : c.status === "answered" ? ic("answer", 11) : c.status === "undone" ? ic("undo", 11) : null;
+// done in the code of a site served from elsewhere: on the site after a deploy (Publish)
+const waiting = c => c.status === "done" && c.live === false;
+const statusText = c => t(waiting(c) ? "statusToPublish" : c.status === "working" && c.publishing ? "statusPublishing" : STATUS[c.status] || "statusSaved");
+const pinIcon = c => waiting(c) ? ic("upload", 11) : c.status === "done" ? ic("check", 11) : c.status === "answered" ? ic("answer", 11) : c.status === "undone" ? ic("undo", 11) : null;
 
 // texts of the page
 document.querySelectorAll("*").forEach(el => {
@@ -33,8 +40,11 @@ $("box").innerHTML = ic("box", 16);
 
 const FIXED = new URLSearchParams(location.search).has("tab") ? Number(new URLSearchParams(location.search).get("tab")) : null;
 let tabId = FIXED, origin = null, page = null, site = {}, comments = [], links = {};
-let host = null, threads = [], suggestions = [], changingFolder = false, editing = null, editText = "", focusId = null, notice = "";
-let outdated = new Set(), holding = null;
+let host = null, threads = [], projects = [], active = -1, changingFolder = false, editing = null, editText = "", focusId = null, notice = "";
+let outdated = new Set(), holding = null, phone = false;
+// the phone view: the tab shows phone.html?url=<page> (background.js)
+const PHONE_PAGE = chrome.runtime.getURL("phone.html");
+const open = url => chrome.tabs.update(tabId, { url: phone ? PHONE_PAGE + "?url=" + encodeURIComponent(url) : url });
 
 const byDate = (a, b) => (a.created < b.created ? -1 : a.created > b.created ? 1 : 0);
 
@@ -56,12 +66,13 @@ async function refreshTab() {
   const tab = await currentTab();
   if (tab) tabId = tab.id;
   let u = null;
-  try { u = new URL(tab.url); } catch {}
+  phone = !!tab && !!tab.url && tab.url.startsWith(PHONE_PAGE + "?");
+  try { u = new URL(phone ? new URL(tab.url).searchParams.get("url") : tab.url); } catch {}
   const was = origin;
   origin = u && /^https?:$/.test(u.protocol) ? u.origin : null;
   page = u ? u.pathname + u.search : null;
   await loadData();
-  if (origin !== was) { changingFolder = false; threads = []; suggestions = []; loadProject(); }
+  if (origin !== was) { changingFolder = false; threads = []; projects = []; loadProject(); }
   render();
   askOutdated();
 }
@@ -77,7 +88,8 @@ async function loadProject() {
   }
   if (!site.folder || changingFolder) {
     const r = await send({ type: "suggest", origin });
-    suggestions = r && r.ok ? r.folders || [] : [];
+    // T3 projects, the folders guessed for the site first (an older host sends only folders)
+    projects = !r || !r.ok ? [] : r.projects || (r.folders || []).map(f => ({ title: f.split("/").filter(Boolean).pop() || f, folder: f }));
   }
   render();
 }
@@ -105,6 +117,35 @@ function renderHost() {
   if (!host.ok) { const x = document.createElement("p"); x.textContent = t("hostMeanwhile"); box.appendChild(x); }
 }
 
+// the folder picker: the projects matching what is typed (every word, in the name or the path)
+const pathLike = q => q.startsWith("/") || q.startsWith("~");
+function matching() {
+  const words = $("folder").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return projects.filter(p => p.folder !== site.folder && words.every(w => (p.title + " " + p.folder).toLowerCase().includes(w)));
+}
+function renderProjects() {
+  const list = $("projects"), box = $("folder");
+  const shown = !$("folder-form").hidden ? matching() : [];
+  active = Math.min(active, shown.length - 1);
+  list.textContent = "";
+  shown.forEach((p, i) => {
+    const li = document.createElement("li");
+    li.id = "project-" + i; li.setAttribute("role", "option"); li.setAttribute("aria-selected", String(i === active));
+    li.title = p.folder;
+    const name = document.createElement("span"), path = document.createElement("span");
+    name.className = "name"; name.textContent = p.title;
+    path.className = "path"; path.textContent = "\u200e" + p.folder.replace(/^\/(Users|home)\/[^/]+/, "~") + "\u200e";  // marks: see folder-path
+    li.append(name, path);
+    li.onmousedown = e => e.preventDefault();  // the box keeps the focus
+    li.onclick = () => useFolder(p.folder);
+    list.appendChild(li);
+  });
+  list.hidden = !shown.length;
+  box.setAttribute("aria-expanded", String(!!shown.length));
+  if (active >= 0) { box.setAttribute("aria-activedescendant", "project-" + active); $("project-" + active).scrollIntoView({ block: "nearest" }); }
+  else box.removeAttribute("aria-activedescendant");
+}
+
 function renderProject() {
   $("project").hidden = !host || !host.ok;
   const set = !!site.folder && !changingFolder;
@@ -112,16 +153,7 @@ function renderProject() {
   $("folder-form").hidden = set;
   $("folder-name").textContent = site.folderName || "";
   $("folder-path").textContent = site.folder ? "\u200e" + site.folder + "\u200e" : "";  // marks keep the slashes in place (the line is right-to-left to cut the start)
-  const sug = $("suggestions");
-  sug.textContent = "";
-  if (!set) {
-    suggestions.filter(f => f !== site.folder).forEach(f => {
-      const b = document.createElement("button");
-      b.type = "button"; b.className = "suggestion"; b.textContent = f.replace(/^\/(Users|home)\/[^/]+/, "~"); b.title = f;
-      b.onclick = () => useFolder(f);
-      sug.appendChild(b);
-    });
-  }
+  renderProjects();
   $("target-field").hidden = !site.folder;
   const sel = $("target"), want = site.target || "new";
   sel.textContent = "";
@@ -151,10 +183,10 @@ async function askOutdated() {
 }
 
 // "hold to see original": the overlay shows the screenshot while the control is held
-function hold(id, on) {
+function hold(id, on, kind = "original") {
   if (!on && holding !== id) return;
   holding = on ? id : null;
-  chrome.tabs.sendMessage(tabId, { type: "original", id, on }).catch(() => {});
+  chrome.tabs.sendMessage(tabId, { type: "original", id, on, kind }).catch(() => {});
 }
 const releaseHold = () => { if (holding) hold(holding, false); };
 addEventListener("pointerup", releaseHold);
@@ -180,10 +212,11 @@ function card(c, n) {
   const d = document.createElement("article");
   d.className = "card" + (c.id === focusId ? " focus" : "");
   d.dataset.id = c.id; d.dataset.status = c.status;
+  if (waiting(c)) d.dataset.live = "false";
   const pin = pinIcon(c) || String(n);
   const canSend = c.status === "saved" && host && host.ok;
   d.innerHTML = `<div class="head"><span class="pin">${pin}</span><span class="status">${c.status === "working" ? ic("spin", 11) : ""}<span></span></span><span class="where"></span><div class="acts">${canSend ? `<button type="button" class="send" title="${t("send")}" aria-label="${t("send")}">${ic("send")}</button>` : ""}<button type="button" class="edit" title="${t("edit")}" aria-label="${t("edit")}">${ic("edit")}</button><button type="button" class="delete" title="${t("delete")}" aria-label="${t("delete")}">${ic("delete")}</button></div></div>`;
-  d.querySelector(".status span").textContent = t(STATUS[c.status] || "statusSaved");
+  d.querySelector(".status span").textContent = statusText(c);
   d.querySelector(".where").textContent = where(c);
   d.querySelector(".where").title = c.selector || "";
   if (outdated.has(c.id) && c.status !== "undone") {
@@ -213,7 +246,15 @@ function card(c, n) {
     add("p", "asked", t("youAsked", c.text));
     add("p", "reply", c.reply);
   } else add("p", "text", c.text);
-  if (c.shot && c.shot.startsWith("data:image/")) { const im = add("img", "shot", ""); im.src = c.shot; im.alt = ""; }
+  if (waiting(c)) {
+    const p = add("p", "pending", "");
+    p.innerHTML = `${ic("upload", 13)}<span></span>`;
+    p.querySelector("span").textContent = t("pendingNote");
+  }
+  if (waiting(c) && c.preview && c.preview.startsWith("data:image/")) {
+    const im = add("img", "preview", "");
+    im.src = c.preview; im.alt = t("preview"); im.title = t("previewEnlarge");
+  } else if (c.shot && c.shot.startsWith("data:image/")) { const im = add("img", "shot", ""); im.src = c.shot; im.alt = ""; }
   const canHold = c.shot && (c.status === "done" || c.status === "answered");
   const canUndo = c.status === "done" && c.folder && host && host.ok;
   if (canHold || canUndo) {
@@ -254,6 +295,7 @@ function card(c, n) {
     if (b && b.classList.contains("delete")) return send({ type: "delete", origin, id: c.id });
     if (b && b.classList.contains("undo")) { b.disabled = true; return undo(c); }
     if (b && b.classList.contains("hold")) return;
+    if (e.target.matches("img.preview")) return e.target.classList.toggle("big");
     if (e.target.closest("a, textarea")) return;
     focusId = c.id;
     [...document.querySelectorAll(".card.focus")].forEach(x => x.classList.remove("focus"));
@@ -270,6 +312,10 @@ function render() {
   $("main").hidden = !on;
   $("foot").hidden = !on;
   $("box").hidden = !on;
+  $("view").hidden = !on;
+  const view = phone ? "computerView" : "phoneView";
+  $("view").innerHTML = ic(phone ? "computer" : "phone", 16);
+  $("view").title = t(view); $("view").setAttribute("aria-label", t(view));
   $("site-name").textContent = origin ? new URL(origin).host : "redpencil";
   $("page-name").textContent = origin ? page : "";
   if (!on) return;
@@ -301,9 +347,10 @@ function render() {
     list.forEach((c, i) => {
       const a = document.createElement("a");
       a.href = origin + p; a.dataset.status = c.status;
+      if (waiting(c)) a.dataset.live = "false";
       a.innerHTML = `<span class="pin">${pinIcon(c) || i + 1}</span><span></span>`;
       a.lastChild.textContent = c.text;
-      a.onclick = e => { e.preventDefault(); focusId = c.id; chrome.tabs.update(tabId, { url: origin + p }); };
+      a.onclick = e => { e.preventDefault(); focusId = c.id; open(origin + p); };
       g.appendChild(a);
     });
     ol.appendChild(g);
@@ -313,6 +360,10 @@ function render() {
   const sa = $("send-all");
   sa.hidden = !saved.length || !host || !host.ok;
   sa.textContent = t("sendAll", saved.length);
+  const pending = comments.filter(waiting), pb = $("publish");
+  pb.hidden = !pending.length || !host || !host.ok;
+  pb.innerHTML = `${ic("upload", 15)}<span></span>`;
+  pb.querySelector("span").textContent = pending.length === 1 ? t("publishOne") : t("publishMany", pending.length);
   $("reload").checked = site.reload !== false;
 }
 
@@ -337,7 +388,8 @@ function markdown() {
       if (c.element) out.push(`   - Element: ${c.element}`);
       if (c.selector) out.push(`   - Selector: \`${c.selector}\``);
       if (c.area) out.push(`   - Area: ${c.area.w}×${c.area.h} px at ${c.area.x}, ${c.area.y} (page)`);
-      out.push(`   - Viewport: ${c.viewport.w}×${c.viewport.h}`, `   - Status: ${c.status}`);
+      out.push(`   - Viewport: ${c.viewport.w}×${c.viewport.h}`, `   - Status: ${waiting(c) ? "done, waiting to be published" : c.status}`);
+      if (c.view === "phone") out.push("   - View: phone");
       if (c.reply) out.push(`   - Reply: ${c.reply.replace(/\n/g, " ")}`);
     });
     out.push("");
@@ -350,12 +402,38 @@ $("copy-md").onclick = async () => {
   $("copy-md").textContent = t("copied");
   setTimeout(() => { $("copy-md").textContent = t("copyMd"); }, 1500);
 };
+$("publish").onclick = async () => {
+  notice = "";
+  $("publish").disabled = true;
+  const r = await send({ type: "publish", origin, ids: comments.filter(waiting).map(c => c.id) });
+  $("publish").disabled = false;
+  if (!r || !r.ok) notice = t("notPublished", (r && r.error) || "");
+  render();
+};
 $("send-all").onclick = () => sendIds(comments.filter(c => c.status === "saved").map(c => c.id));
+$("view").onclick = () => send({ type: "phone", tabId });
 $("box").onclick = () => chrome.tabs.sendMessage(tabId, { type: "box" }).catch(() => {});
 $("reload").onchange = e => send({ type: "site", origin, patch: { reload: e.target.checked } });
 $("target").onchange = e => send({ type: "site", origin, patch: { target: e.target.value } });
-$("folder-form").onsubmit = e => { e.preventDefault(); const f = $("folder").value.trim(); if (f) useFolder(f); };
-$("folder-change").onclick = () => { changingFolder = true; $("folder").value = site.folder || ""; render(); loadProject(); };
+// Enter: the highlighted project; a name (not a path) with matches: the first one; else the typed folder
+$("folder-form").onsubmit = e => {
+  e.preventDefault();
+  const f = $("folder").value.trim(), shown = matching();
+  if (active >= 0 && shown[active]) useFolder(shown[active].folder);
+  else if (f && !pathLike(f) && shown.length) useFolder(shown[0].folder);
+  else if (f) useFolder(f);
+};
+$("folder").oninput = () => { active = -1; renderProjects(); };
+$("folder").onkeydown = e => {
+  const n = matching().length;
+  if (e.key === "ArrowDown" && n) active = Math.min(active + 1, n - 1);
+  else if (e.key === "ArrowUp" && n) active = Math.max(active - 1, -1);
+  else if (e.key === "Escape" && active >= 0) active = -1;
+  else return;
+  e.preventDefault();
+  renderProjects();
+};
+$("folder-change").onclick = () => { changingFolder = true; $("folder").value = ""; active = -1; render(); loadProject(); };
 $("site-off").onclick = () => send({ type: "disable", origin });
 $("site-on").onclick = () => send({ type: "enable", origin, tabId });
 $("copy-diag").onclick = async () => {
@@ -373,12 +451,12 @@ chrome.storage.onChanged.addListener(async (ch, area) => {
   render();
 });
 chrome.tabs.onUpdated.addListener((id, info) => { if (id === tabId && (info.url || info.status === "complete")) refreshTab(); });
-chrome.tabs.onActivated.addListener(() => { if (FIXED == null) refreshTab(); });
 chrome.runtime.onMessage.addListener((msg, sender) => {
   if (!msg || !sender.tab || sender.tab.id !== tabId) return;
   if (msg.type === "outdated") { outdated = new Set(msg.ids || []); return render(); }
   if (msg.type !== "focus") return;
   focusId = msg.id;
+  chrome.storage.session.remove("focus");  // already shown: not for the next opening
   render();
   const el = document.querySelector(`.card[data-id="${CSS.escape(msg.id)}"]`);
   if (el) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -386,6 +464,9 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 
 (async () => {
   await refreshTab();
+  // opened by a click on a pin: show that comment
+  const { focus } = await chrome.storage.session.get("focus").catch(() => ({}));
+  if (focus && focus.tabId === tabId) { focusId = focus.id; chrome.storage.session.remove("focus"); render(); }
   host = await send({ type: "host" });
   render();
   loadProject();
