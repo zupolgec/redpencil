@@ -1,0 +1,70 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>redpencil</title>
+<link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+<header class="top">
+  <span class="logo" aria-hidden="true"></span>
+  <div class="site"><strong id="site-name">redpencil</strong><small id="page-name"></small></div>
+  <button id="box" class="icon" type="button" data-i18n-title="box" data-i18n-aria-label="box" hidden></button>
+</header>
+
+<section id="none" class="state" hidden><p data-i18n="noPage"></p></section>
+<section id="off" class="state" hidden>
+  <p data-i18n="siteIsOff"></p>
+  <button id="site-on" class="primary" type="button" data-i18n="siteOn"></button>
+</section>
+
+<main id="main" hidden>
+  <section id="host" class="host" hidden></section>
+
+  <section id="project" class="project" hidden>
+    <div class="field">
+      <span class="label" data-i18n="folderLabel"></span>
+      <div id="folder-set" class="folder" hidden>
+        <span class="folder-icon" aria-hidden="true"></span>
+        <div class="folder-text"><strong id="folder-name"></strong><small id="folder-path"></small></div>
+        <button id="folder-change" class="link" type="button" data-i18n="folderChange"></button>
+      </div>
+      <form id="folder-form" class="folder-form" hidden>
+        <input id="folder" type="text" spellcheck="false" autocomplete="off" data-i18n-placeholder="folderPlaceholder">
+        <button class="secondary" type="submit" data-i18n="folderUse"></button>
+      </form>
+      <div id="suggestions" class="suggestions"></div>
+      <p id="folder-error" class="error" hidden></p>
+    </div>
+    <label class="field" id="target-field" hidden>
+      <span class="label" data-i18n="target"></span>
+      <select id="target"></select>
+    </label>
+  </section>
+
+  <section class="list">
+    <h2><span data-i18n="thisPage"></span> <span id="count" class="count"></span></h2>
+    <div id="cards"></div>
+    <p id="empty" class="empty" data-i18n="empty" hidden></p>
+    <div id="others" class="others" hidden>
+      <h2 data-i18n="otherPages"></h2>
+      <div id="other-list"></div>
+    </div>
+  </section>
+</main>
+
+<footer id="foot" class="foot" hidden>
+  <button id="send-all" class="primary wide" type="button" hidden></button>
+  <label class="toggle"><input id="reload" type="checkbox" checked><span data-i18n="reloadLabel"></span></label>
+  <div class="foot-row">
+    <button id="copy-md" class="link" type="button" data-i18n="copyMd"></button>
+    <button id="copy-diag" class="link muted" type="button" data-i18n="copyDiag"></button>
+    <button id="site-off" class="link muted" type="button" data-i18n="siteOff"></button>
+  </div>
+</footer>
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="status.js"></script>
+<script src="sidepanel.js"></script>
+</body>
+</html>

@@ -1,0 +1,229 @@
+{
+  "description": {
+    "message": "Commenta qualunque pagina del sito su cui lavori e passa i commenti al tuo agente."
+  },
+  "actionTitle": {
+    "message": "redpencil: commenta questo sito"
+  },
+  "commandBox": {
+    "message": "Segna una zona della pagina"
+  },
+  "comment": {
+    "message": "Commenta"
+  },
+  "save": {
+    "message": "Salva"
+  },
+  "saveSend": {
+    "message": "Salva e invia"
+  },
+  "close": {
+    "message": "Chiudi"
+  },
+  "placeholder": {
+    "message": "Cosa va cambiato?"
+  },
+  "hintKeys": {
+    "message": "Invio salva · Ctrl+Invio invia anche"
+  },
+  "hintKeysMac": {
+    "message": "↵ salva · ⌘↵ invia anche"
+  },
+  "boxHint": {
+    "message": "Trascina sulla zona da commentare · Esc per annullare"
+  },
+  "areaLabel": {
+    "message": "Zona $1 × $2"
+  },
+  "toastSaved": {
+    "message": "Salvato"
+  },
+  "toastSent": {
+    "message": "Inviato al tuo agente"
+  },
+  "toastNotSent": {
+    "message": "Salvato, non inviato: $1"
+  },
+  "saveFailed": {
+    "message": "Non salvato. Ricarica la pagina e riprova."
+  },
+  "statusSaved": {
+    "message": "Salvato"
+  },
+  "statusSent": {
+    "message": "Inviato"
+  },
+  "statusWorking": {
+    "message": "Al lavoro"
+  },
+  "statusDone": {
+    "message": "Fatto"
+  },
+  "statusAnswered": {
+    "message": "Risposto"
+  },
+  "youAsked": {
+    "message": "Hai chiesto: «$1»"
+  },
+  "thisPage": {
+    "message": "Questa pagina"
+  },
+  "otherPages": {
+    "message": "Altre pagine"
+  },
+  "empty": {
+    "message": "Seleziona del testo nella pagina e premi Commenta, oppure fai clic destro su qualsiasi cosa. Tieni premuto Alt (Opzione sul Mac) per il menu del browser."
+  },
+  "box": {
+    "message": "Segna una zona"
+  },
+  "edit": {
+    "message": "Modifica"
+  },
+  "delete": {
+    "message": "Elimina"
+  },
+  "send": {
+    "message": "Invia"
+  },
+  "sendAll": {
+    "message": "Invia tutti i salvati ($1)"
+  },
+  "copyMd": {
+    "message": "Copia come Markdown"
+  },
+  "copied": {
+    "message": "Copiato"
+  },
+  "folderLabel": {
+    "message": "Cartella del progetto"
+  },
+  "folderPlaceholder": {
+    "message": "/percorso/del/sito"
+  },
+  "folderUse": {
+    "message": "Usa"
+  },
+  "folderChange": {
+    "message": "Cambia"
+  },
+  "folderBad": {
+    "message": "Questa cartella non si può usare"
+  },
+  "target": {
+    "message": "Invia a"
+  },
+  "newThread": {
+    "message": "Nuovo thread"
+  },
+  "thisSession": {
+    "message": "Questa sessione"
+  },
+  "thisSessionTitled": {
+    "message": "Questa sessione: $TITLE$",
+    "placeholders": {
+      "title": {
+        "content": "$1"
+      }
+    }
+  },
+  "openThread": {
+    "message": "Apri il thread"
+  },
+  "reloadLabel": {
+    "message": "Ricarica la pagina quando una modifica è fatta"
+  },
+  "hostMissing": {
+    "message": "L'app redpencil non è installata su questo computer: per ora i commenti restano qui. Per mandarli al tuo agente installala e lancia:"
+  },
+  "hostMeanwhile": {
+    "message": "Intanto puoi copiarli come Markdown e incollarli dove vuoi."
+  },
+  "hostNoT3": {
+    "message": "T3 Code non è stato trovato su questo computer: i commenti non si possono ancora inviare."
+  },
+  "siteOff": {
+    "message": "Spegni su questo sito"
+  },
+  "siteOn": {
+    "message": "Accendi su questo sito"
+  },
+  "siteIsOff": {
+    "message": "I commenti sono spenti su questo sito."
+  },
+  "noPage": {
+    "message": "Apri una pagina web e fai clic sull'icona di redpencil per commentarla."
+  },
+  "errNoFolder": {
+    "message": "prima scegli la cartella del progetto nel pannello"
+  },
+  "notSent": {
+    "message": "Non inviato: $1"
+  },
+  "errNoHost": {
+    "message": "l'app redpencil non è installata su questo computer"
+  },
+  "statusUndone": {
+    "message": "Annullato"
+  },
+  "undo": {
+    "message": "Annulla"
+  },
+  "undoFailed": {
+    "message": "Non annullato: $1"
+  },
+  "undoAsked": {
+    "message": "Abbiamo chiesto al tuo agente di annullare questa modifica"
+  },
+  "holdOriginal": {
+    "message": "Tieni premuto per vedere l'originale"
+  },
+  "original": {
+    "message": "Originale"
+  },
+  "outdated": {
+    "message": "Superato"
+  },
+  "outdatedHint": {
+    "message": "Questo punto della pagina è cambiato dopo il commento"
+  },
+  "hostForbidden": {
+    "message": "L'app redpencil su questo computer non riconosce questa copia dell'estensione. Per abilitarla lancia:"
+  },
+  "hostCrashed": {
+    "message": "L'app redpencil su questo computer si è fermata all'improvviso. Se succede ancora, installala di nuovo con:"
+  },
+  "hostOld": {
+    "message": "L'app redpencil su questo computer è più vecchia di questa estensione. Aggiornala, poi lancia:"
+  },
+  "extensionOld": {
+    "message": "Questa estensione è più vecchia dell'app redpencil su questo computer. Aggiorna l'estensione, o ricaricala dalla pagina delle estensioni."
+  },
+  "hostReady": {
+    "message": "L'app redpencil è installata: i commenti possono andare dritti al tuo agente."
+  },
+  "hostChecking": {
+    "message": "Controllo dell'app redpencil su questo computer…"
+  },
+  "checkAgain": {
+    "message": "Controlla di nuovo"
+  },
+  "copyDiag": {
+    "message": "Copia la diagnostica"
+  },
+  "errIncompatible": {
+    "message": "l'app redpencil e questa estensione vanno aggiornate per funzionare insieme"
+  },
+  "welcomeTitle": {
+    "message": "Benvenuto in redpencil"
+  },
+  "welcomeHow": {
+    "message": "Apri un sito su cui stai lavorando e fai clic sull'icona di redpencil nella barra degli strumenti. Poi seleziona del testo, o fai clic destro su un punto qualsiasi, e scrivi cosa va cambiato."
+  },
+  "welcomePin": {
+    "message": "Consiglio: fissa l'icona dal menu a forma di puzzle, così è sempre a portata di mano."
+  },
+  "welcomeApp": {
+    "message": "Invio dei commenti al tuo agente"
+  }
+}

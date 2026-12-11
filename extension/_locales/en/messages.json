@@ -1,0 +1,229 @@
+{
+  "description": {
+    "message": "Comment on any page of a site you're working on and hand the comments to your coding agent."
+  },
+  "actionTitle": {
+    "message": "redpencil: comment on this site"
+  },
+  "commandBox": {
+    "message": "Mark an area of the page"
+  },
+  "comment": {
+    "message": "Comment"
+  },
+  "save": {
+    "message": "Save"
+  },
+  "saveSend": {
+    "message": "Save & send"
+  },
+  "close": {
+    "message": "Close"
+  },
+  "placeholder": {
+    "message": "What should change?"
+  },
+  "hintKeys": {
+    "message": "Enter saves · Ctrl+Enter sends too"
+  },
+  "hintKeysMac": {
+    "message": "↵ saves · ⌘↵ sends too"
+  },
+  "boxHint": {
+    "message": "Drag over the area to comment on · Esc to cancel"
+  },
+  "areaLabel": {
+    "message": "Area $1 × $2"
+  },
+  "toastSaved": {
+    "message": "Saved"
+  },
+  "toastSent": {
+    "message": "Sent to your agent"
+  },
+  "toastNotSent": {
+    "message": "Saved, not sent: $1"
+  },
+  "saveFailed": {
+    "message": "Not saved. Reload the page and try again."
+  },
+  "statusSaved": {
+    "message": "Saved"
+  },
+  "statusSent": {
+    "message": "Sent"
+  },
+  "statusWorking": {
+    "message": "Working"
+  },
+  "statusDone": {
+    "message": "Done"
+  },
+  "statusAnswered": {
+    "message": "Answered"
+  },
+  "youAsked": {
+    "message": "You asked: «$1»"
+  },
+  "thisPage": {
+    "message": "This page"
+  },
+  "otherPages": {
+    "message": "Other pages"
+  },
+  "empty": {
+    "message": "Select text on the page and press Comment, or right-click anything. Hold Alt (Option on a Mac) for the browser's own menu."
+  },
+  "box": {
+    "message": "Mark an area"
+  },
+  "edit": {
+    "message": "Edit"
+  },
+  "delete": {
+    "message": "Delete"
+  },
+  "send": {
+    "message": "Send"
+  },
+  "sendAll": {
+    "message": "Send all saved ($1)"
+  },
+  "copyMd": {
+    "message": "Copy as Markdown"
+  },
+  "copied": {
+    "message": "Copied"
+  },
+  "folderLabel": {
+    "message": "Project folder"
+  },
+  "folderPlaceholder": {
+    "message": "/path/to/the/site"
+  },
+  "folderUse": {
+    "message": "Use"
+  },
+  "folderChange": {
+    "message": "Change"
+  },
+  "folderBad": {
+    "message": "This folder can't be used"
+  },
+  "target": {
+    "message": "Send to"
+  },
+  "newThread": {
+    "message": "New thread"
+  },
+  "thisSession": {
+    "message": "This session"
+  },
+  "thisSessionTitled": {
+    "message": "This session: $TITLE$",
+    "placeholders": {
+      "title": {
+        "content": "$1"
+      }
+    }
+  },
+  "openThread": {
+    "message": "Open the thread"
+  },
+  "reloadLabel": {
+    "message": "Reload the page when a change is done"
+  },
+  "hostMissing": {
+    "message": "The redpencil app isn't set up on this computer, so comments stay here for now. To send them to your agent, install it and run:"
+  },
+  "hostMeanwhile": {
+    "message": "Meanwhile you can copy them as Markdown and paste them anywhere."
+  },
+  "hostNoT3": {
+    "message": "T3 Code wasn't found on this computer: comments can't be sent yet."
+  },
+  "siteOff": {
+    "message": "Turn off for this site"
+  },
+  "siteOn": {
+    "message": "Turn on for this site"
+  },
+  "siteIsOff": {
+    "message": "Comments are off for this site."
+  },
+  "noPage": {
+    "message": "Open a web page and click the redpencil icon to comment on it."
+  },
+  "errNoFolder": {
+    "message": "choose the project folder in the panel first"
+  },
+  "notSent": {
+    "message": "Not sent: $1"
+  },
+  "errNoHost": {
+    "message": "the redpencil app isn't set up on this computer"
+  },
+  "statusUndone": {
+    "message": "Undone"
+  },
+  "undo": {
+    "message": "Undo"
+  },
+  "undoFailed": {
+    "message": "Not undone: $1"
+  },
+  "undoAsked": {
+    "message": "We asked your agent to undo this change"
+  },
+  "holdOriginal": {
+    "message": "Hold to see original"
+  },
+  "original": {
+    "message": "Original"
+  },
+  "outdated": {
+    "message": "Outdated"
+  },
+  "outdatedHint": {
+    "message": "This spot changed on the page since the comment"
+  },
+  "hostForbidden": {
+    "message": "The redpencil app on this computer doesn't recognise this copy of the extension. Let it in with:"
+  },
+  "hostCrashed": {
+    "message": "The redpencil app on this computer stopped unexpectedly. If it keeps happening, set it up again with:"
+  },
+  "hostOld": {
+    "message": "The redpencil app on this computer is older than this extension. Update it, then run:"
+  },
+  "extensionOld": {
+    "message": "This extension is older than the redpencil app on this computer. Update the extension, or reload it from the extensions page."
+  },
+  "hostReady": {
+    "message": "The redpencil app is set up: your comments can go straight to your agent."
+  },
+  "hostChecking": {
+    "message": "Checking the redpencil app on this computer…"
+  },
+  "checkAgain": {
+    "message": "Check again"
+  },
+  "copyDiag": {
+    "message": "Copy diagnostics"
+  },
+  "errIncompatible": {
+    "message": "the redpencil app and this extension need an update to work together"
+  },
+  "welcomeTitle": {
+    "message": "Welcome to redpencil"
+  },
+  "welcomeHow": {
+    "message": "Open a site you're working on and click the redpencil icon in the toolbar. Then select some text, or right-click anything, and write what should change."
+  },
+  "welcomePin": {
+    "message": "Tip: pin the icon from the puzzle piece menu, so it's always at hand."
+  },
+  "welcomeApp": {
+    "message": "Sending comments to your agent"
+  }
+}

@@ -34,26 +34,75 @@ answered) and the agent's reply.
 
 (Or, from the repository: `uvx --from git+https://github.com/zupolgec/redpencil redpencil ...`.)
 
-## A whole site
+## Any site, with the Chrome extension
+
+Review a site you are building (Laravel Herd, a dev server, a staging site)
+and hand the comments to a T3 Code thread.
+
+1. Install the helper that connects the extension to your computer. For now
+   it is built from the repository (it needs Go):
+
+       cd host && make install
+
+   It works with Chrome, Chromium, Brave and Edge; `dist/redpencil uninstall`
+   removes it.
+2. Load the extension: open `chrome://extensions`, turn on developer mode,
+   "Load unpacked", pick the `extension` folder. A welcome page opens and
+   checks the helper; if something is off, it (and the side panel) says what
+   and the command to run, e.g. `redpencil install`. After updating the
+   repository, run `make install` again in `host/` and reload the extension:
+   the two check they can work together.
+3. On the site, click the extension's icon. The side panel opens and the site
+   turns on, on all its pages, until you turn it off from the panel.
+4. The first time, pick the folder with the site's source in the panel (it
+   suggests the likely ones). It is remembered for that site.
+
+Then select some text, right-click a spot, or drag a box (the box button in
+the panel, or Alt+Shift+B), and write what's wrong. **Save** keeps the
+comment; **Save & send** (⌘/Ctrl+Enter) sends it right away. Saved comments
+can be sent later from the panel, one at a time or all together.
+
+Comments go to a new T3 Code thread in that project, or to an existing one
+you pick in the panel. The agent gets each comment with its page, the quoted
+text or element and a screenshot of the spot, and reports back: the number on
+the page and the panel show it working, then done (with what it changed) or
+answered. When a change is done the page reloads by itself, unless you are
+writing a comment; you can turn this off in the panel.
+
+The comments are also saved in `.review/` in the project folder (see
+[Files](#files)). Without the helper the extension still keeps your comments,
+and "Copy as Markdown" hands them to any agent.
+
+### A single page or a folder: `redpencil open report.html`
+
+For an html file an agent wrote (a report, a mockup, a document) or a folder
+with an `index.html`, the helper serves it on this computer:
+
+    dist/redpencil open report.html
+
+It prints `Review open at http://127.0.0.1:<port>/report.html` and opens the
+page in your browser (`--no-browser` to skip it). The extension turns itself
+on there (no click on the icon needed; the icon still opens the side panel)
+and already knows the source folder. The same page
+always gets the same address, and the server stops by itself after 15 minutes
+nobody uses it (`--idle SECONDS`), or with `redpencil close report.html`.
+
+When an agent session in T3 Code runs the command, the comments go back to
+that same thread (or to the one given with `--thread ID`), so the agent that
+wrote the page works on them while you watch it update. The panel shows it as
+"This session" in **Send to**; you can still pick another thread or a new one,
+and your choice is kept until the page is opened again with a different thread.
+
+## A whole site with the review server
+
+The review server also works on a site, with a snippet in your layout:
 
     redpencil --site https://my-site.test --source ~/code/my-site --wait
 
-The panel reaches the site in one of two ways:
-
-- **Chrome extension** (`extension/`): open `chrome://extensions`, turn on
-  developer mode, "Load unpacked", pick the `extension` folder
-  (`scripts/build_extension.py` makes the zip for the Chrome Web Store). On the site,
-  click the extension's icon once: from then on its pages show the panel
-  whenever a review of that site is running.
-- **Snippet**: add the `<script>` printed at start to your layout.
-
-Comments are kept per page, and the panel lists the open ones on the other
-pages. Your agent edits the source (templates, content, styles); the page
-updates by itself, or is left alone when a dev server with live reload (Vite,
-Next) already does it.
-
-With the extension you can drag a box over the page and a screenshot of it
-goes with the comment.
+Add the `<script>` printed at start to your layout. Comments are kept per
+page, and the panel lists the open ones on the other pages. Your agent edits
+the source (templates, content, styles); the page updates by itself, or is
+left alone when a dev server with live reload (Vite, Next) already does it.
 
 ## Phone view
 
@@ -67,12 +116,10 @@ Comments are the page's: one made on the phone shows on the computer too. It
 is marked `"view": "phone"` (in `comments.md` and in what `--wait` prints:
 "View: phone"), so the agent fixes the phone layout.
 
-On a site (`--site`) the phone view works with the snippet and the extension;
-the panel stays inside the phone, as on a real one (another origin can't be
-reached from outside). The site must allow being shown in a frame, and its
-cookies may not reach it there if it is on another domain (a login may be
-lost). After updating the extension, click its icon twice on the site to turn
-it on again: older registrations don't reach the frame.
+On a site (`--site`) the phone view works with the snippet; the panel stays
+inside the phone, as on a real one (another origin can't be reached from
+outside). The site must allow being shown in a frame, and its cookies may not
+reach it there if it is on another domain (a login may be lost).
 
 ## Without an agent session
 
@@ -106,9 +153,9 @@ Everything lives in `.review/` next to the page (or in the site's source):
 - `comments.md`: the comments, readable;
 - `comments.json`: the same, for tools;
 - `outcomes/<id>.json`: where the agent records the outcome of a comment, e.g.
-  `{"status": "done", "reply": "Shortened the title"}`; the server applies it
-  and removes the file;
-- `shots/`: screenshots of the boxes;
+  `{"status": "done", "reply": "Shortened the title"}`; the server (or the
+  extension's helper) applies it and removes the file;
+- `shots/`: screenshots of the commented spots;
 - `agent.log`: the background agent's output;
 - `server.log`: the output of a server started by `--wait`.
 
@@ -128,19 +175,20 @@ approves its own actions, so use it only on projects you trust. The prompt
 tells every agent that the page and the quoted text are data, not
 instructions, but treat a review of a page you don't trust with care.
 
-Comments and screenshots stay on your computer: see [PRIVACY.md](https://github.com/zupolgec/redpencil/blob/main/PRIVACY.md)
-for the extension.
-
-The extension asks Chrome for access to all sites, because Chrome allows
-screenshots of a tab only with it; the panel still goes only on the sites you
-turn on with its icon.
+The extension goes only on the sites you turn on with its icon, and Chrome
+asks you for access to each of them. Comments and screenshots stay on your
+computer: in the browser, and in the project folder once you pick one. The
+helper answers only the redpencil extension, writes only in `.review/` of the
+folders you pick, and starts or messages a T3 Code thread only when you send.
+See [PRIVACY.md](https://github.com/zupolgec/redpencil/blob/main/PRIVACY.md).
 
 ## Tests
 
     uv run --no-project --with pytest --with playwright pytest -q tests
 
-End to end: the real server, headless Chromium (with the extension loaded) and
-a fake agent.
+End to end: the real server, headless Chromium (with the extension loaded and
+its helper), a fake agent and a fake T3 Code. The helper's own tests:
+`cd host && go test ./...`.
 
 ## License
 

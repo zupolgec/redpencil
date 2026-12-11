@@ -1,8 +1,10 @@
 {
   "manifest_version": 3,
   "name": "redpencil",
-  "version": "0.1.0",
-  "description": "Comment on the pages of a site you are reviewing and let your agent fix them.",
+  "version": "0.3.1",
+  "description": "__MSG_description__",
+  "default_locale": "en",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzZLuGn33vNyQdO4jZauIvoREK8DxRuHJ4qUOi9/QV0RCbb8jMSfErNIkuySub+odFoaGxvCYqUwwSfJMNt+fl0Fd8NrNw+949VyUZSyLvwRN/uPU0A3gBBFhqRtcznlyTW38vGSAZVtXHPANVGwodfA/chA66s/1PSgsC8up35Mt4Olo3g/S6qTpO3sLcwtnvsvbzu1GVBvoiwRPdZQuMp07EeNQU/HF//XspqrpvONT92XnBzYQ3z1JyfMvRpJYieBFQeH93k2g7KlW/d3ICDJQsZGiYl6Oa2BMtChzADVLccmn9A83YOpH+mvWaV9WntSIVM6uBplLBvQD9cYK4wIDAQAB",
   "icons": {
     "16": "icons/16.png",
     "32": "icons/32.png",
@@ -10,21 +12,25 @@
     "128": "icons/128.png"
   },
   "permissions": [
+    "alarms",
     "scripting",
-    "storage"
+    "storage",
+    "unlimitedStorage",
+    "sidePanel",
+    "nativeMessaging",
+    "activeTab"
   ],
   "host_permissions": [
-    "http://127.0.0.1/*",
-    "http://localhost/*"
-  ],
-  "optional_host_permissions": [
     "<all_urls>"
   ],
   "background": {
     "service_worker": "background.js"
   },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
   "action": {
-    "default_title": "redpencil: turn the comments on or off for this site",
+    "default_title": "__MSG_actionTitle__",
     "default_icon": {
       "16": "icons/16.png",
       "32": "icons/32.png",
@@ -32,16 +38,10 @@
       "128": "icons/128.png"
     }
   },
-  "content_scripts": [
-    {
-      "matches": [
-        "http://127.0.0.1/*",
-        "http://localhost/*"
-      ],
-      "js": [
-        "bridge.js"
-      ],
-      "run_at": "document_start"
+  "commands": {
+    "box": {
+      "suggested_key": { "default": "Alt+Shift+B" },
+      "description": "__MSG_commandBox__"
     }
-  ]
+  }
 }

@@ -1,6 +1,6 @@
 [project]
 name = "redpencil"
-version = "0.1.0"
+version = "0.3.1"
 description = "Review an html page or a site in the browser: comment on it, and your coding agent fixes it while you watch."
 readme = "README.md"
 license = "MIT"

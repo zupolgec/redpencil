@@ -652,7 +652,7 @@ def main():
     info.write_text(json.dumps({"url": f"http://127.0.0.1:{port}/", "page": url, "pid": os.getpid()}))
     print(f"review: {url}  comments in {work / 'comments.md'}", flush=True)
     if site:
-        print(f"With the Chrome extension: click its icon once on {site}. Without it, add this to the pages:\n"
+        print(f"Add this to the pages of {site}:\n"
               f'  <script src="http://127.0.0.1:{port}/__review.js" data-lang="{lang}"></script>', flush=True)
     if "--open" in sys.argv:
         webbrowser.open(url)

@@ -1,14 +1,11 @@
 """Site mode: the panel on a site served by something else (Herd, a dev server), through the
-snippet or the Chrome extension; the agent edits the site's source."""
-import json, re, shutil, subprocess, sys, urllib.error, urllib.request
+snippet; the agent edits the site's source."""
+import json, urllib.error, urllib.request
 
-import pytest
 from playwright.sync_api import expect
 
-from conftest import A1, C3, HERE, Site, free_port, up
+from conftest import A1, C3
 from test_panel import mark_page, row, still_marked
-
-EXT = HERE.parent / "extension"
 
 
 def test_snippet_on_a_site(site, page):
@@ -73,58 +70,3 @@ def test_other_sites_cannot_write(site):
         assert False, "read from another site"
     except urllib.error.HTTPError as e:
         assert e.code == 403
-
-
-@pytest.fixture
-def chrome(tmp_path, pw):
-    """Chromium with the extension loaded, as the user's Chrome after accepting its permission
-    (a headless browser can't answer the prompt, so the copy has it from the start)."""
-    ext = tmp_path / "extension"
-    shutil.copytree(EXT, ext, symlinks=False)
-    m = json.loads((ext / "manifest.json").read_text())
-    m["host_permissions"] += m.pop("optional_host_permissions")
-    (ext / "manifest.json").write_text(json.dumps(m))
-    ctx = pw.chromium.launch_persistent_context(
-        str(tmp_path / "profile"), channel="chromium", headless=True, viewport={"width": 1280, "height": 800},
-        args=[f"--disable-extensions-except={ext}", f"--load-extension={ext}"])
-    yield ctx
-    ctx.close()
-
-
-def test_extension_on_a_site(tmp_path, chrome):
-    s = Site(tmp_path)
-    plain = subprocess.Popen([sys.executable, "-I", "-m", "http.server", str(a := free_port()), "--bind", "127.0.0.1",
-                              "--directory", str(HERE / "page")], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    try:
-        up(f"http://127.0.0.1:{a}/", plain)
-        page = chrome.new_page()
-        page.goto(f"http://127.0.0.1:{a}/")  # a site with no review open: nothing changes
-        page.wait_for_timeout(1500)
-        expect(page.locator("#rv-side")).to_have_count(0)
-        page.goto(s.site)  # under review, but not chosen in the extension yet: nothing either
-        page.wait_for_timeout(1500)
-        expect(page.locator("#rv-side")).to_have_count(0)
-        sw = chrome.service_workers[0] if chrome.service_workers else chrome.wait_for_event("serviceworker")
-        sw.evaluate("o => enable(o)", s.site.rstrip("/"))  # what the click on the icon does
-        page.reload()
-        expect(page.locator("#rv-side")).to_be_visible(timeout=5000)
-        page.locator("#p2").click(button="right")
-        page.locator("#rv-dlg textarea").fill("Too long")
-        page.locator("#rv-dlg textarea").press("Enter")
-        expect(page.locator("#rv-items .it")).to_have_count(1)
-        c = s.comments()
-        assert c[0]["page"] == "/" and c[0]["selector"] == "#p2"
-        page.reload()
-        expect(page.locator("#rv-items .it")).to_have_count(1, timeout=5000)
-        expect(page.locator("#rv-side")).to_have_count(1)
-        expect(page.locator("#rv-pins .rv-n")).to_have_count(1)
-        s.script_steps([{"wait": 1}, {"replace": ["index.html", "Old title", "New title"]},
-                        {"outcome": [c[0]["id"], "done", "Shorter"]}])
-        mark_page(page)
-        page.locator("#rv-run").click()
-        expect(page.locator("#title")).to_have_text("New title", timeout=10000)
-        expect(page.locator("#rv-job")).to_contain_text("Done", timeout=10000)
-        assert still_marked(page)
-    finally:
-        plain.terminate()
-        s.stop()

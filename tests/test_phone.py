@@ -4,9 +4,8 @@ import json, re, shutil, urllib.request
 
 from playwright.sync_api import expect
 
-from conftest import A1, SRC, Server, Site
+from conftest import A1, SRC, Server
 from test_panel import row
-from test_site import chrome  # noqa: F401 (fixture)
 
 
 def phone(page):
@@ -146,21 +145,3 @@ def test_switch_to_phone_from_a_site(site, page):
     page.locator("#rv-view").click()
     expect(page).to_have_url(site.url + "__review/phone?page=%2Fother.html")
     expect(phone(page).locator("#rv-side")).to_have_count(1)
-
-
-def test_phone_view_with_the_extension(tmp_path, chrome):  # noqa: F811
-    s = Site(tmp_path)
-    try:
-        sw = chrome.service_workers[0] if chrome.service_workers else chrome.wait_for_event("serviceworker")
-        sw.evaluate("o => enable(o)", s.site.rstrip("/"))
-        page = chrome.new_page()
-        page.goto(s.url + "__review/phone?page=%2F")
-        f = phone(page)
-        expect(f.locator("#rv-side")).to_have_count(1, timeout=5000)
-        f.locator("#p2").click(button="right")
-        f.locator("#rv-dlg textarea").fill("From the phone")
-        f.locator("#rv-dlg textarea").press("Enter")
-        expect(f.locator("#rv-items .it")).to_have_count(1)
-        assert s.comments()[0]["view"] == "phone"
-    finally:
-        s.stop()
