@@ -1,5 +1,5 @@
 """The extension as it goes to the Chrome Web Store, and its two languages."""
-import json, re, subprocess, sys, tomllib, zipfile
+import json, re, subprocess, sys, zipfile
 
 from conftest import EXT, HERE
 
@@ -13,7 +13,7 @@ def messages(lang):
 def test_store_zip(tmp_path):
     subprocess.run([sys.executable, "-I", str(ROOT / "scripts" / "build_extension.py"), str(tmp_path)],
                    check=True, capture_output=True)
-    version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+    version = json.loads((EXT / "manifest.json").read_text())["version"]
     z = zipfile.ZipFile(tmp_path / f"redpencil-extension-{version}.zip")
     names = set(z.namelist())
     m = json.loads(z.read("manifest.json"))
@@ -47,7 +47,7 @@ def test_every_string_in_both_languages():
 # extension (Chrome disables it until they accept): review the change, then update this list.
 # declarativeNetRequestWithHostAccess (0.3.3, no new warning with <all_urls>): the phone view drops
 # X-Frame-Options and CSP from the site's frames, in its own tab only.
-REVIEWED_PERMISSIONS = ["activeTab", "alarms", "declarativeNetRequestWithHostAccess", "nativeMessaging", "scripting",
+REVIEWED_PERMISSIONS = ["alarms", "declarativeNetRequestWithHostAccess", "nativeMessaging", "scripting",
                         "sidePanel", "storage", "unlimitedStorage"]
 REVIEWED_HOSTS = ["<all_urls>"]
 
@@ -62,13 +62,12 @@ def test_permissions_are_the_reviewed_ones():
 def test_extension_and_app_speak_the_same_requests():
     """Every request type the extension sends is one the app handles, and the other way round."""
     js = (EXT / "background.js").read_text()
-    sent = set(re.findall(r"""\b(?:request|passThrough)\(\s*["'](\w+)["']""", js))
+    sent = set(re.findall(r"""\b(?:request|post|passThrough)\(\s*["'](\w+)["']""", js))
     declared = set(re.findall(r'"(\w+)"', re.search(r"const REQUESTS = \[([^\]]*)\]", js).group(1)))
     go = (ROOT / "host" / "host.go").read_text()
     dispatch = go[go.index("func (h *host) dispatch"):]
     handled = set(re.findall(r'case "(\w+)"', dispatch))
     assert sent == declared == handled, (sent, declared, handled)
-    # and the same version everywhere
-    gov = re.search(r'const version = "([^"]+)"', go).group(1)
-    pyv = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
-    assert json.loads((EXT / "manifest.json").read_text())["version"] == gov == pyv
+    # and the same version in both
+    gov = re.search(r'(?:const|var) version = "([^"]+)"', go).group(1)
+    assert json.loads((EXT / "manifest.json").read_text())["version"] == gov

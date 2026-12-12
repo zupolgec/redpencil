@@ -52,11 +52,18 @@ async function enable(origin, tabId) {
   if (!have) {
     await chrome.scripting.registerContentScripts([{ id, matches: [origin + "/*"], js: ["overlay.js"], runAt: "document_idle", allFrames: true, persistAcrossSessions: true }]);
   } else if (!have.allFrames) await chrome.scripting.updateContentScripts([{ id, allFrames: true }]);
+  const wasOn = ((await getSites())[origin] || {}).on;
   await patchSite(origin, { on: true });
-  const ids = tabId != null ? [tabId] : (await tabsOf(origin)).map(tab => tab.id);
-  for (const tab of await tabsOf(origin)) panelOn(tab.id);
-  if (tabId != null) panelOn(tabId);
-  for (const id of ids) await chrome.scripting.executeScript({ target: { tabId: id }, files: ["overlay.js"] }).catch(() => {});
+  // every tab of the site gets it now. In the phone view the page is in a frame of phone.html, where
+  // it can't be injected (the tab's own page is ours): phone.html loads the page again, and the
+  // registered script puts the overlay in
+  const tabs = await tabsOf(origin);
+  if (tabId != null && !tabs.some(tab => tab.id === tabId)) { const tab = await chrome.tabs.get(tabId).catch(() => null); if (tab) tabs.push(tab); }
+  for (const tab of tabs) panelOn(tab.id);
+  for (const tab of tabs) {
+    if (isPhone(tab)) { if (!wasOn) chrome.runtime.sendMessage({ type: "phoneReload", tabId: tab.id }).catch(() => {}); }
+    else await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["overlay.js"] }).catch(() => {});
+  }
   fromRegistry(origin);
 }
 
@@ -86,7 +93,7 @@ function onIcon(tab) {
   try { origin = new URL(pageUrl(tab)).origin; } catch {}
   if (origin && /^https?:/.test(origin)) enable(origin, tab.id).catch(() => {});
   (async () => {
-    const s = usable() ? hostState() : await hello();
+    const s = await ensureHello();
     if (s.ok || s.state === "noT3") return;
     const { welcomed } = await chrome.storage.session.get("welcomed");
     if (welcomed) return;
@@ -114,15 +121,26 @@ async function togglePhone(tabId) {
   if (!/^https?:/.test(tab.url || "")) return;
   await chrome.tabs.update(tabId, { url: PHONE_PAGE + "?url=" + encodeURIComponent(tab.url) });
 }
+// The rule is for the page's exact origin (scheme, host and port): requestDomains alone would
+// match every subdomain too. Chrome can't drop only frame-ancestors, so the whole CSP goes, for
+// frames of that origin, in that tab, while it is in the phone view.
+const escapeRegex = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 async function allowFrame(tabId, url) {
-  const host = new URL(url).hostname;
+  const u = new URL(url);
   await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [tabId], addRules: [{
     id: tabId, priority: 1,
     action: { type: "modifyHeaders", responseHeaders: [
       { header: "x-frame-options", operation: "remove" }, { header: "content-security-policy", operation: "remove" }] },
-    condition: { tabIds: [tabId], resourceTypes: ["sub_frame"], requestDomains: [host] },
+    condition: { tabIds: [tabId], resourceTypes: ["sub_frame"], requestDomains: [u.hostname],
+      regexFilter: "^" + escapeRegex(u.origin) + "([/?#]|$)" },
   }] });
 }
+const draftKey = (tabId, origin, page) => "draft:" + tabId + ":" + origin + page;
+async function dropDrafts(tabId) {
+  const keys = Object.keys(await chrome.storage.session.get(null)).filter(k => k.startsWith("draft:" + tabId + ":"));
+  if (keys.length) await chrome.storage.session.remove(keys);
+}
+chrome.tabs.onRemoved.addListener(tabId => { dropDrafts(tabId).catch(() => {}); });
 const leavePhone = tabId => {
   chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [tabId] }).catch(() => {});
   chrome.storage.session.remove("phone:" + tabId).catch(() => {});
@@ -156,18 +174,32 @@ const waiting = new Map();
 
 function connect() {
   if (port) return port;
-  try { port = chrome.runtime.connectNative(HOST); } catch (e) { hostError = e.message; host = failure(e.message); return null; }
-  port.onMessage.addListener(onHostMessage);
-  port.onDisconnect.addListener(() => {
+  let p;
+  try { p = port = chrome.runtime.connectNative(HOST); } catch (e) { hostError = e.message; host = failure(e.message); return null; }
+  p.onMessage.addListener(onHostMessage);
+  p.onDisconnect.addListener(() => {
+    if (port !== p) return;
     hostError = (chrome.runtime.lastError && chrome.runtime.lastError.message) || "The host stopped";
     note("disconnected: " + hostError);
-    port = null; watching = null; host = failure(hostError);
-    clearTimeout(stableTimer);
-    for (const w of waiting.values()) w.reject(new Error(hostError));
-    waiting.clear();
+    dropPort(hostError);
+    host = failure(hostError);
     foldersInUse().then(f => f.length && retryLater());  // outcomes are expected: keep trying
   });
-  return port;
+  return p;
+}
+// the connection is over: what waits on it fails
+function dropPort(reason) {
+  port = null; watching = null;
+  clearTimeout(stableTimer);
+  for (const w of waiting.values()) w.reject(new Error(reason));
+  waiting.clear();
+}
+// closes the connection, so the next request starts the app again: after an update, the new binary
+function disconnect() {
+  const p = port;
+  if (!p) return;
+  dropPort("The host was restarted");
+  try { p.disconnect(); } catch {}
 }
 
 // backoff with jitter, capped at a minute; a connection that holds 5 seconds starts it over. The
@@ -177,15 +209,24 @@ function retryLater() {
   const cap = Math.min(1000 * 2 ** attempts, 60000);
   attempts++;
   retryTimer = setTimeout(reconnect, cap / 2 + Math.random() * cap / 2);
+  chrome.alarms.get("reconnect").then(a => a || chrome.alarms.create("reconnect", { periodInMinutes: 0.5 })).catch(() => {});
 }
 async function reconnect() {
-  if (!port && (await foldersInUse()).length) hello();
+  if (port) return;
+  if ((await foldersInUse()).length) hello(); else chrome.alarms.clear("reconnect");
 }
 chrome.alarms.onAlarm.addListener(a => { if (a.name === "reconnect") reconnect(); });
 
-function request(type, payload = {}, timeout = 120000) {
+// every request but hello goes through here: after the worker slept, the app starts again with the
+// handshake (protocol check, watch) before anything else
+const ensureHello = () => usable() ? Promise.resolve(hostState()) : hello();
+async function request(type, payload = {}, timeout = 120000) {
+  const s = await ensureHello();
+  if (!s.ok) throw new Error(s.state === "incompatible" ? t("errIncompatible") : s.error || t("errNoHost"));
+  return post(type, payload, timeout);
+}
+function post(type, payload, timeout) {
   return new Promise((resolve, reject) => {
-    if (type !== "hello" && host.state === "incompatible") return reject(new Error(t("errIncompatible")));
     const p = connect();
     if (!p) return reject(new Error(hostError));
     const id = nextId++;
@@ -205,15 +246,20 @@ function onHostMessage(m) {
   } else if (m.type === "outcome") onOutcome(m);
 }
 
-async function hello() {
+// one handshake at a time
+let helloing = null;
+function hello() {
+  return helloing || (helloing = shake().finally(() => { helloing = null; }));
+}
+async function shake() {
   try {
-    const r = await request("hello", { protocol: PROTOCOL, version: VERSION, capabilities: REQUESTS }, 10000);
+    const r = await post("hello", { protocol: PROTOCOL, version: VERSION, capabilities: REQUESTS }, 10000);
     const theirs = r.protocol || 0;  // the app before 0.3.0 doesn't say
     const update = theirs < MIN_HOST ? "host" : PROTOCOL < (r.min || 0) ? "extension" : null;
     host = { state: update ? "incompatible" : r.t3 ? "connected" : "noT3", version: r.version || null, protocol: theirs, min: r.min || 0, t3: !!r.t3 };
     if (update) host.update = update;
     note(`hello: app ${host.version} (protocol ${theirs}, min ${host.min}), ${host.state}${update ? ", update the " + (update === "host" ? "app" : "extension") : ""}`);
-    if (update) return hostState();
+    if (update) { disconnect(); return hostState(); }  // "Check again" starts the app anew
     clearTimeout(stableTimer);
     stableTimer = setTimeout(() => { attempts = 0; }, 5000);
     watch();
@@ -238,33 +284,39 @@ function diagnostics() {
 }
 
 // the host watches the folders of the comments that are with an agent
-async function foldersInUse() {
-  const all = await chrome.storage.local.get(null), set = new Set();
+async function withAgent() {
+  const all = await chrome.storage.local.get(null), out = [];
   for (const [k, list] of Object.entries(all)) {
-    if (k.startsWith("comments:")) list.forEach(c => (c.status === "sent" || c.status === "working" || c.undoAsked) && c.folder && set.add(c.folder));
+    if (k.startsWith("comments:")) list.forEach(c => (c.status === "sent" || c.status === "working" || c.undoAsked) && c.folder && out.push({ folder: c.folder, id: c.id, status: c.status }));
   }
-  return [...set].sort();
+  return out;
 }
+const foldersInUse = async () => [...new Set((await withAgent()).map(c => c.folder))].sort();
+// the first watch of a connection lists those comments too: the host sends again the outcomes this
+// worker missed (pushed while it was away, or lost on the way)
 async function watch() {
-  const folders = await foldersInUse(), k = JSON.stringify(folders);
+  const list = await withAgent(), folders = [...new Set(list.map(c => c.folder))].sort(), k = JSON.stringify(folders);
   if (folders.length) { if (!(await chrome.alarms.get("reconnect"))) chrome.alarms.create("reconnect", { periodInMinutes: 0.5 }); }
   else chrome.alarms.clear("reconnect");
   if (k === watching || (!port && !folders.length)) return;
-  try { await request("watch", { folders }, 10000); watching = k; } catch {}
+  const payload = watching === null ? { folders, pending: list } : { folders };
+  try { await request("watch", payload, 10000); watching = k; } catch {}
 }
 
 // a change done in the folder of a site served from elsewhere: it shows on the site after a deploy
 const toPublish = c => c.status === "done" && c.live === false;
 
-async function onOutcome({ id, status, reply, live, preview }) {
-  if (!["working", "done", "answered", "undone"].includes(status)) return;
+// an outcome is for the comment with that id sent to that folder (ids are only unique per folder)
+async function onOutcome({ folder, id, status, reply, live, preview }) {
+  if (!["working", "done", "answered", "undone"].includes(status) || !folder) return;
+  const ours = c => c.id === id && c.folder === folder;
   const all = await chrome.storage.local.get(null);
   for (const [k, list] of Object.entries(all)) {
-    if (!k.startsWith("comments:") || !list.some(c => c.id === id)) continue;
+    if (!k.startsWith("comments:") || !list.some(ours)) continue;
     const origin = k.slice("comments:".length);
     let was = null;
     const updated = await changeComments(origin, l => l.map(c => {
-      if (c.id !== id) return c;
+      if (!ours(c)) return c;
       was = c.status;
       const { undoAsked, ...rest } = c;
       const next = { ...rest, status, reply: status === "undone" ? c.reply ?? reply ?? null : reply ?? c.reply ?? null };
@@ -276,7 +328,7 @@ async function onOutcome({ id, status, reply, live, preview }) {
       }
       return next;
     }));
-    const c = updated.find(x => x.id === id);
+    const c = updated.find(ours);
     if (c && ((status === "done" && c.live !== false) || (status === "undone" && was !== "undone"))) reloadPage(origin, c.page);
   }
   watch();
@@ -349,10 +401,16 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
 // ---- sending comments to a T3 thread
 const wire = ({ folder, undoAsked, live, preview, publishing, ...c }) => c;  // only ours (the host keeps its own)
 async function send(origin, ids) {
-  if (!usable() && !(await hello()).ok) return { ok: false, error: t("errNoHost") };
+  if (!(await ensureHello()).ok) return { ok: false, error: t("errNoHost") };
   const site = (await getSites())[origin] || {};
   if (!site.folder) return { ok: false, error: t("errNoFolder"), need: "folder" };
-  const comments = (await getComments(origin)).filter(c => ids.includes(c.id));
+  // the folder goes on the comments first: an outcome may come back before the answer to send
+  const was = new Map();
+  const comments = (await changeComments(origin, l => l.map(c => {
+    if (!ids.includes(c.id)) return c;
+    was.set(c.id, c.status);
+    return { ...c, folder: site.folder };
+  }))).filter(c => ids.includes(c.id));
   if (!comments.length) return { ok: true, thread: null };
   let r;
   try {
@@ -360,7 +418,9 @@ async function send(origin, ids) {
       comments: comments.map(wire), lang: lang() });
   } catch (e) { return { ok: false, error: e.message }; }
   const th = r.thread || {};
-  await changeComments(origin, l => l.map(c => ids.includes(c.id) ? { ...c, status: "sent", thread: th.id || null, folder: site.folder } : c));
+  // sent only if nothing newer came meanwhile (the agent may already be working on it)
+  await changeComments(origin, l => l.map(c => !ids.includes(c.id) ? c :
+    { ...c, thread: th.id || null, folder: site.folder, ...(c.status === was.get(c.id) ? { status: "sent" } : {}) }));
   if (th.id && th.link) {
     await serial(async () => {
       const links = (await chrome.storage.local.get("links")).links || {};
@@ -376,7 +436,7 @@ async function send(origin, ids) {
 async function undo(origin, id) {
   const c = (await getComments(origin)).find(x => x.id === id);
   if (!c || !c.folder) return { ok: false, error: t("errNoFolder") };
-  if (!usable() && !(await hello()).ok) return { ok: false, error: t("errNoHost") };
+  if (!(await ensureHello()).ok) return { ok: false, error: t("errNoHost") };
   let r;
   try { r = await request("undo", { folder: c.folder, comment: id }); } catch (e) { return { ok: false, error: e.message }; }
   if (r.undone) {  // the host pushes the outcome too: whichever comes first reloads the page
@@ -385,27 +445,36 @@ async function undo(origin, id) {
     if (was !== "undone") reloadPage(origin, c.page);
     return { ok: true, undone: true };
   }
-  await changeComments(origin, l => l.map(x => x.id === id ? { ...x, undoAsked: true } : x));
+  // asked: unless the agent already answered (its outcome came before this reply)
+  await changeComments(origin, l => l.map(x => x.id === id && x.status === c.status ? { ...x, undoAsked: true } : x));
   watch();
   return { ok: true, asked: !!r.asked };
 }
 
 // ---- publishing: the agent deploys the changes waiting for it, the way the project does it
 async function publish(origin, ids) {
-  if (!usable() && !(await hello()).ok) return { ok: false, error: t("errNoHost") };
+  if (!(await ensureHello()).ok) return { ok: false, error: t("errNoHost") };
   const groups = new Map();  // one request per folder and thread
   for (const c of (await getComments(origin)).filter(c => ids.includes(c.id) && toPublish(c) && c.folder)) {
     const k = c.folder + "\n" + (c.thread || "");
     groups.set(k, [...(groups.get(k) || []), c]);
   }
   if (!groups.size) return { ok: true };
-  for (const list of groups.values()) {
-    const { folder, thread } = list[0], these = list.map(c => c.id);
-    try { await request("publish", { folder, origin, thread: thread || null, ids: these }); } catch (e) { return { ok: false, error: e.message }; }
-    await changeComments(origin, l => l.map(c => these.includes(c.id) ? { ...c, status: "working", publishing: true } : c));
-  }
-  watch();
-  return { ok: true };
+  const failed = [];
+  try {
+    for (const list of groups.values()) {
+      const { folder, thread } = list[0], these = list.map(c => c.id);
+      try { await request("publish", { folder, origin, thread: thread || null, ids: these }); } catch (e) { failed.push(baseName(folder) + ": " + e.message); continue; }
+      // publishing, unless the agent already said more: its working (the deploy) gets the mark, a done or
+      // an answer stays as it is
+      await changeComments(origin, l => l.map(c => {
+        if (!these.includes(c.id) || c.folder !== folder) return c;
+        if (toPublish(c)) return { ...c, status: "working", publishing: true };
+        return c.status === "working" ? { ...c, publishing: true } : c;
+      }));
+    }
+  } finally { watch(); }  // the groups that went out are watched even when a later one failed
+  return failed.length ? { ok: false, error: failed.join("; ") } : { ok: true };
 }
 
 // ---- screenshot of a part of the visible tab
@@ -461,7 +530,11 @@ const handlers = {
     if ("folder" in patch) watch();
     return { ok: true, site };
   },
-  host: ({ fresh }) => usable() && !fresh ? hostState() : hello(),
+  async host({ fresh }) {
+    if (usable() && !fresh) return hostState();
+    if (fresh) { await helloing; disconnect(); }  // "Check again": the app as it is now, maybe updated
+    return hello();
+  },
   diagnostics: (msg, sender) => fromUs(sender) ? { ok: true, text: diagnostics() } : null,
   suggest: ({ origin }, sender) => fromUs(sender) ? passThrough("suggest", { origin }) : null,
   check: ({ folder }, sender) => fromUs(sender) ? passThrough("check", { folder }) : null,
@@ -484,6 +557,16 @@ const handlers = {
     if (!fromUs(sender) || !sender.tab || !/^https?:/.test(url)) return { ok: false };
     await allowFrame(sender.tab.id, url);
     return { ok: true };
+  },
+  // the draft of the overlay's dialog, per tab and page: without `draft` it is read, with null removed
+  draft(msg, sender) {
+    const origin = fromUs(sender) ? null : senderOrigin(sender);
+    if (!origin || !sender.tab || typeof msg.page !== "string") return null;
+    const k = draftKey(sender.tab.id, origin, msg.page);
+    if (!("draft" in msg)) return chrome.storage.session.get(k).then(r => r[k] || null);
+    if (msg.draft === null) return chrome.storage.session.remove(k).then(() => null);
+    if (typeof msg.draft !== "object" || JSON.stringify(msg.draft).length > 200000) return null;
+    return chrome.storage.session.set({ [k]: msg.draft }).then(() => null);
   },
   focus(msg, sender) {  // a pin was clicked: the panel opens on it (see the listener below)
     if (sender.tab) chrome.storage.session.set({ focus: { tabId: sender.tab.id, id: msg.id } });

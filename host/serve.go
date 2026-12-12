@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha1"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,11 +17,9 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"time"
 )
 
@@ -30,9 +29,9 @@ const defaultIdle = 900 // seconds without requests before a review server stops
 // it at the built binary).
 var selfPath = os.Executable
 
-// portFor is the port of a review: 4400 + sha1(path) % 1500, the formula of
-// src/review.py, so the same page keeps the same address (and its links and
-// comments) whichever tool opened it. 5060 and 5061 are refused by browsers.
+// portFor is the port of a review: 4400 + sha1(path) % 1500 (the formula of
+// the old Python server, kept), so the same page keeps the same address (and
+// its links and comments). 5060 and 5061 are refused by browsers.
 func portFor(abs string) int {
 	sum := sha1.Sum([]byte(abs))
 	n := new(big.Int).SetBytes(sum[:])
@@ -99,6 +98,9 @@ func openReview(args []string, stdout io.Writer) error {
 	th := *thread
 	if th == "" {
 		th = os.Getenv("T3CODE_THREAD_ID")
+	}
+	if th != "" && !validThread(th) {
+		return fmt.Errorf("%s is not a T3 Code thread id", th)
 	}
 	pr := ""
 	if *prompt != "" {
@@ -195,7 +197,7 @@ func startServer(port int, t target, thread, prompt string, idle int) error {
 	defer out.Close()
 	cmd := exec.Command(bin, args...)
 	cmd.Stdout, cmd.Stderr = out, out
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -204,8 +206,7 @@ func startServer(port int, t target, thread, prompt string, idle int) error {
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		if s, ok := probe(localOrigin(port)); ok && s.Folder == t.folder {
-			cmd.Process.Release()
-			return nil
+			return nil // left running; the goroutine above waits for it (Release would race with Wait)
 		}
 		select {
 		case <-exited:
@@ -233,16 +234,12 @@ func waitFree(port int) {
 
 func stopPID(pid int) {
 	if pid > 0 && pid != os.Getpid() {
-		syscall.Kill(pid, syscall.SIGTERM)
+		terminate(pid)
 	}
 }
 
 func openBrowser(url string) {
-	name := "xdg-open"
-	if runtime.GOOS == "darwin" {
-		name = "open"
-	}
-	cmd := exec.Command(name, url)
+	cmd := browserCommand(url)
 	if err := cmd.Start(); err == nil {
 		go cmd.Wait()
 	}
@@ -275,8 +272,9 @@ func closeReview(args []string, stdout io.Writer) error {
 			continue
 		}
 		stopPID(s.PID)
+		// wait until it has stopped and cleaned up (it unregisters itself)
 		for i := 0; i < 50; i++ {
-			if _, up := probe(it.Origin); !up {
+			if _, up := probe(it.Origin); !up && !alive(s.PID) {
 				break
 			}
 			time.Sleep(100 * time.Millisecond)
@@ -314,7 +312,7 @@ func serveCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), stopSignals...)
 	defer stop()
 	var th *string
 	if *thread != "" {
@@ -410,7 +408,7 @@ func (h *reviewHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if r.URL.Path == "/__redpencil" {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"redpencil":%q,"folder":%q,"page":%q,"pid":%d}`, version, h.folder, h.page, os.Getpid())
+		json.NewEncoder(w).Encode(map[string]any{"redpencil": version, "folder": h.folder, "page": h.page, "pid": os.Getpid()})
 		return
 	}
 	if r.URL.Path == "/" && h.page != "/" {
@@ -432,7 +430,11 @@ func (h *reviewHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, r.URL.Path+"/", http.StatusMovedPermanently)
 			return
 		}
-		f = filepath.Join(f, "index.html")
+		// the index goes through the same checks: it may be a link out too
+		if f, ok = h.resolve(path.Join(r.URL.Path, "index.html")); !ok {
+			http.NotFound(w, r)
+			return
+		}
 		if info, err = os.Stat(f); err != nil || info.IsDir() {
 			http.NotFound(w, r)
 			return

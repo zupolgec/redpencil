@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-const version = "0.3.11"
+var version = "0.3.14" // set by the release build: -ldflags "-X main.version=X.Y.Z"
 
 // protocol is the version of the messages between the extension and this
 // program; minProtocol is the oldest extension protocol it still serves. The
@@ -37,6 +37,7 @@ type request struct {
 	Lang     string          `json:"lang"`
 	Comment  string          `json:"comment"` // undo: the comment's id
 	IDs      []string        `json:"ids"`     // publish: the comments' ids
+	Pending  []pending       `json:"pending"` // watch: comments the extension has with an agent
 
 	// hello: what the extension speaks
 	Protocol     int      `json:"protocol"`
@@ -55,10 +56,15 @@ type host struct {
 	watchMu sync.Mutex
 	watched []string
 	every   time.Duration
+
+	// outcomeMu keeps the outcomes of a comment in order: collecting, the
+	// statuses sent again at watch and undo push one at a time
+	outcomeMu sync.Mutex
+	warned    map[string]bool // what the watch loop already logged, not to repeat it every tick
 }
 
 func newHost(out io.Writer, logger *log.Logger) *host {
-	return &host{out: out, log: logger, every: time.Second}
+	return &host{out: out, log: logger, every: time.Second, warned: map[string]bool{}}
 }
 
 // serve answers requests from in until it closes. Each request runs on its
@@ -86,12 +92,14 @@ func (h *host) serve(in io.Reader) error {
 	}
 }
 
-func (h *host) push(v any) {
+func (h *host) push(v any) error {
 	h.outMu.Lock()
 	defer h.outMu.Unlock()
-	if err := writeMessage(h.out, v); err != nil {
+	err := writeMessage(h.out, v)
+	if err != nil {
 		h.log.Printf("write: %v", err)
 	}
+	return err
 }
 
 func (h *host) handle(body []byte) {
@@ -150,7 +158,7 @@ func (h *host) dispatch(req request) (map[string]any, error) {
 	case "send":
 		return h.send(req)
 	case "watch":
-		h.watch(req.Folders)
+		h.reconcile(h.watch(req.Folders), req.Pending)
 		return map[string]any{}, nil
 	case "undo":
 		return h.undo(req)

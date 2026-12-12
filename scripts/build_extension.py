@@ -1,14 +1,13 @@
-"""Builds the Chrome Web Store zip of the extension: its files as they are, the version taken
-from pyproject.toml, without `key` (the store gives the extension its own id).
+"""Builds the Chrome Web Store zip of the extension: its files as they are, the manifest
+without `key` (the store gives the extension its own id).
 Usage: python -I scripts/build_extension.py [out dir]"""
-import json, pathlib, sys, tomllib, zipfile
+import json, pathlib, sys, zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 EXT = ROOT / "extension"
 out = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "dist")
-version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 manifest = json.loads((EXT / "manifest.json").read_text())
-manifest["version"] = version
+version = manifest["version"]
 manifest.pop("key", None)
 out.mkdir(parents=True, exist_ok=True)
 zip_path = out / f"redpencil-extension-{version}.zip"

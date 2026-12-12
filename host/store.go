@@ -75,11 +75,32 @@ func outcomesDir(folder string) string { return filepath.Join(reviewDir(folder),
 func previewsDir(folder string) string { return filepath.Join(reviewDir(folder), "previews") }
 func shotPath(id string) string        { return ".review/shots/" + id + ".png" }
 
+// storageParts are the review storage of a folder, relative to it: what the
+// host reads, writes, renames and removes.
+var storageParts = []string{".review", ".review/comments.json", ".review/comments.md",
+	".review/outcomes", ".review/shots", ".review/previews"}
+
+// checkStorage refuses review storage that is a symbolic link, or goes
+// through one: the host would write, rename or delete files outside the
+// folder. Parts that don't exist yet are fine.
+func checkStorage(folder string) error {
+	for _, part := range storageParts {
+		p := filepath.Join(folder, filepath.FromSlash(part))
+		if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%s is a symbolic link: redpencil doesn't use review storage through links", p)
+		}
+	}
+	return nil
+}
+
 // record is a stored comment. Kept as a map so fields this host does not know
 // (older comments written by the Python server) survive a rewrite.
 type record = map[string]any
 
 func loadRecords(folder string) ([]record, error) {
+	if err := checkStorage(folder); err != nil {
+		return nil, err
+	}
 	data, err := os.ReadFile(storePath(folder))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -96,6 +117,9 @@ func loadRecords(folder string) ([]record, error) {
 
 // saveRecords writes comments.json and comments.md, each all or nothing.
 func saveRecords(folder string, items []record) error {
+	if err := checkStorage(folder); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(reviewDir(folder), 0o755); err != nil {
 		return err
 	}
@@ -167,7 +191,13 @@ func saveShot(folder string, c *Comment) error {
 		return fmt.Errorf("screenshot of %s: %w", c.ID, err)
 	}
 	dir := filepath.Join(reviewDir(folder), "shots")
+	if err := checkStorage(folder); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if err := checkStorage(folder); err != nil {
 		return err
 	}
 	if err := writeAtomic(filepath.Join(dir, c.ID+".png"), png); err != nil {

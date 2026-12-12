@@ -49,14 +49,33 @@ func (h *host) publish(req request) (map[string]any, error) {
 	if thread == "" {
 		return nil, userError("These changes were never sent to an agent.")
 	}
+	if !validThread(thread) {
+		return nil, userError(badThread)
+	}
 	bin := findT3()
 	if bin == "" {
 		return nil, t3Missing()
 	}
+	// working before the agent gets the message: its own outcomes, however
+	// quick, come after this and are never overwritten
+	h.updateRecords(folder, func(r record) bool {
+		if !want[toComment(r).ID] || !toComment(r).waitingToPublish() {
+			return false
+		}
+		r["status"], r["publishing"] = "working", true
+		return true
+	})
 	if err := sendToThread(bin, thread, publishMessage(folder, req.Origin, comments)); err != nil {
+		h.updateRecords(folder, func(r record) bool { // still waiting, as before
+			if p, _ := r["publishing"].(bool); !want[toComment(r).ID] || r["status"] != "working" || !p {
+				return false
+			}
+			r["status"] = "done"
+			delete(r, "publishing")
+			return true
+		})
 		return nil, h.t3Failed(err, "Could not ask your agent to publish. Is T3 Code running?")
 	}
-	h.setFields(folder, ids, map[string]any{"status": "working", "publishing": true})
 	h.log.Printf("asked thread %s to publish %d changes in %s", thread, len(ids), folder)
 	return map[string]any{"thread": map[string]any{"id": thread}}, nil
 }

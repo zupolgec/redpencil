@@ -30,6 +30,9 @@ func readMessage(r io.Reader) ([]byte, error) {
 	return body, nil
 }
 
+// errTooLong is a message over Chrome's limit: it is never written.
+var errTooLong = errors.New("message over 1 MB")
+
 // writeMessage writes v as JSON with its length in front, in a single write.
 func writeMessage(w io.Writer, v any) error {
 	body, err := json.Marshal(v)
@@ -37,7 +40,7 @@ func writeMessage(w io.Writer, v any) error {
 		return err
 	}
 	if len(body) > maxOutgoing {
-		return errors.New("message over 1 MB")
+		return errTooLong
 	}
 	frame := make([]byte, 4+len(body))
 	binary.LittleEndian.PutUint32(frame, uint32(len(body)))

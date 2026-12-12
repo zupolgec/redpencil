@@ -7,14 +7,18 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 )
 
 const (
-	hostName    = "dev.redpencil.host"
-	extensionID = "jjkpgmebjohjfikolakhcnopbmioamgh"
+	hostName = "dev.redpencil.host"
+	// extensionID is the Chrome Web Store id; the unpacked extension has the
+	// same one, because its manifest carries the store's public key.
+	extensionID = "elhlpljlbcgghgoenabahnlpkmbiijlj"
 )
 
 var validExtensionID = regexp.MustCompile(`^[a-p]{32}$`)
@@ -27,43 +31,108 @@ type manifest struct {
 	AllowedOrigins []string `json:"allowed_origins"`
 }
 
-// browserDirs are the profile folders of the Chrome-family browsers.
-func browserDirs(home string) []string {
-	if runtime.GOOS == "darwin" {
-		base := filepath.Join(home, "Library", "Application Support")
-		return []string{
-			filepath.Join(base, "Google", "Chrome"),
-			filepath.Join(base, "Google", "Chrome Beta"),
-			filepath.Join(base, "Google", "Chrome Canary"),
-			filepath.Join(base, "Chromium"),
-			filepath.Join(base, "BraveSoftware", "Brave-Browser"),
-			filepath.Join(base, "Microsoft Edge"),
+// newManifest is the manifest for the binary bin, allowing the built-in
+// extension ids and extra ones.
+func newManifest(bin string, extra []string) (manifest, error) {
+	var origins []string
+	seen := map[string]bool{}
+	for _, id := range append([]string{extensionID}, extra...) {
+		if id == "" || seen[id] {
+			continue
 		}
+		if !validExtensionID.MatchString(id) {
+			return manifest{}, fmt.Errorf("%q is not an extension id (32 letters a to p)", id)
+		}
+		seen[id] = true
+		origins = append(origins, "chrome-extension://"+id+"/")
 	}
-	base := filepath.Join(home, ".config")
-	return []string{
-		filepath.Join(base, "google-chrome"),
-		filepath.Join(base, "google-chrome-beta"),
-		filepath.Join(base, "google-chrome-unstable"),
-		filepath.Join(base, "chromium"),
-		filepath.Join(base, "BraveSoftware", "Brave-Browser"),
-		filepath.Join(base, "microsoft-edge"),
-	}
+	return manifest{
+		Name:           hostName,
+		Description:    "redpencil: sends page comments to your coding agent",
+		Path:           bin,
+		Type:           "stdio",
+		AllowedOrigins: origins,
+	}, nil
 }
 
-// manifestDirs are the NativeMessagingHosts folders of the browsers present.
+// browserDirs are the profile folders of the Chrome-family browsers on
+// macOS and Linux; a manifest goes in NativeMessagingHosts of each one there.
+func browserDirs(goos, home string) []string {
+	var base string
+	var names []string
+	if goos == "darwin" {
+		base = filepath.Join(home, "Library", "Application Support")
+		names = []string{
+			"Google/Chrome", "Google/Chrome Beta", "Google/Chrome Dev", "Google/Chrome Canary",
+			"Chromium",
+			"BraveSoftware/Brave-Browser", "BraveSoftware/Brave-Browser-Beta", "BraveSoftware/Brave-Browser-Nightly",
+			"Microsoft Edge", "Microsoft Edge Beta", "Microsoft Edge Dev", "Microsoft Edge Canary",
+			"Vivaldi",
+			"Arc/User Data",
+		}
+	} else {
+		base = filepath.Join(home, ".config")
+		names = []string{
+			"google-chrome", "google-chrome-beta", "google-chrome-unstable",
+			"chromium",
+			"BraveSoftware/Brave-Browser", "BraveSoftware/Brave-Browser-Beta", "BraveSoftware/Brave-Browser-Nightly",
+			"microsoft-edge", "microsoft-edge-beta", "microsoft-edge-dev",
+			"vivaldi",
+		}
+	}
+	dirs := make([]string, len(names))
+	for i, n := range names {
+		dirs[i] = filepath.Join(base, filepath.FromSlash(n))
+	}
+	return dirs
+}
+
+// windowsKeys are the registry keys (under HKCU) where Chrome, Edge, Brave
+// and Chromium look for the manifest on Windows. Beta, Dev and Canary
+// channels read the same key as their browser; Vivaldi reads Chrome's.
+func windowsKeys() []string {
+	keys := []string{}
+	for _, vendor := range []string{`Google\Chrome`, `Microsoft\Edge`, `BraveSoftware\Brave-Browser`, `Chromium`} {
+		keys = append(keys, `HKCU\Software\`+vendor+`\NativeMessagingHosts\`+hostName)
+	}
+	return keys
+}
+
+// windowsManifestDir is where the manifest file lives on Windows: the
+// registry keys point at it.
+func windowsManifestDir(localAppData string) string {
+	return filepath.Join(localAppData, "redpencil")
+}
+
+// manifestDirs are the NativeMessagingHosts folders of the browsers present
+// (on Windows, the one folder the registry points at).
 func manifestDirs() []string {
+	if runtime.GOOS == "windows" {
+		if d := os.Getenv("LOCALAPPDATA"); d != "" {
+			return []string{windowsManifestDir(d)}
+		}
+		return nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil
 	}
 	var dirs []string
-	for _, b := range browserDirs(home) {
+	for _, b := range browserDirs(runtime.GOOS, home) {
 		if isDir(b) {
 			dirs = append(dirs, filepath.Join(b, "NativeMessagingHosts"))
 		}
 	}
 	return dirs
+}
+
+// runReg runs reg.exe (Windows only); tests replace it.
+var runReg = func(args ...string) error {
+	out, err := exec.Command("reg", args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("reg %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 type stringList []string
@@ -79,25 +148,13 @@ func install(args []string, stdout io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	origins := []string{"chrome-extension://" + extensionID + "/"}
-	for _, id := range ids {
-		if !validExtensionID.MatchString(id) {
-			return fmt.Errorf("%q is not an extension id (32 letters a to p)", id)
-		}
-		if id != extensionID {
-			origins = append(origins, "chrome-extension://"+id+"/")
-		}
-	}
 	bin, err := binaryPath()
 	if err != nil {
 		return err
 	}
-	m := manifest{
-		Name:           hostName,
-		Description:    "redpencil: sends page comments to your coding agent",
-		Path:           bin,
-		Type:           "stdio",
-		AllowedOrigins: origins,
+	m, err := newManifest(bin, ids)
+	if err != nil {
+		return err
 	}
 	data, _ := json.MarshalIndent(m, "", "  ")
 	dirs := manifestDirs()
@@ -105,7 +162,7 @@ func install(args []string, stdout io.Writer) error {
 		dirs = []string{*dir}
 	}
 	if len(dirs) == 0 {
-		return errors.New("no Chrome, Chromium, Brave or Edge found for this user")
+		return errors.New("no Chrome, Chromium, Brave, Edge or Vivaldi found for this user: open the browser once, or pass --dir <its NativeMessagingHosts folder>")
 	}
 	for _, d := range dirs {
 		if err := os.MkdirAll(d, 0o755); err != nil {
@@ -116,6 +173,14 @@ func install(args []string, stdout io.Writer) error {
 			return err
 		}
 		fmt.Fprintln(stdout, "Installed", p)
+		if runtime.GOOS == "windows" && *dir == "" {
+			for _, k := range windowsKeys() {
+				if err := runReg("add", k, "/ve", "/t", "REG_SZ", "/d", p, "/f"); err != nil {
+					return err
+				}
+				fmt.Fprintln(stdout, "Registered", k)
+			}
+		}
 	}
 	return nil
 }
@@ -138,10 +203,19 @@ func uninstall(args []string, stdout io.Writer) error {
 			return err
 		}
 	}
+	if runtime.GOOS == "windows" && *dir == "" {
+		for _, k := range windowsKeys() {
+			if runReg("delete", k, "/f") == nil { // a missing key is fine
+				fmt.Fprintln(stdout, "Unregistered", k)
+			}
+		}
+	}
 	return nil
 }
 
-// binaryPath is the absolute path of this program, links resolved.
+// binaryPath is the absolute path of this program, links resolved. A
+// Homebrew install gets its opt path instead, which stays the same across
+// upgrades (the versioned Cellar folder is removed by brew cleanup).
 func binaryPath() (string, error) {
 	p, err := os.Executable()
 	if err != nil {
@@ -150,5 +224,25 @@ func binaryPath() (string, error) {
 	if r, err := filepath.EvalSymlinks(p); err == nil {
 		p = r
 	}
-	return filepath.Abs(p)
+	p, err = filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	if opt := homebrewOptPath(p); opt != "" && fileExists(opt) {
+		return opt, nil
+	}
+	return p, nil
+}
+
+// homebrewOptPath maps <prefix>/Cellar/<name>/<version>/bin/<file> to
+// <prefix>/opt/<name>/bin/<file>; "" for any other path.
+func homebrewOptPath(p string) string {
+	bin := filepath.Dir(p)
+	versionDir := filepath.Dir(bin)
+	nameDir := filepath.Dir(versionDir)
+	cellar := filepath.Dir(nameDir)
+	if filepath.Base(bin) != "bin" || filepath.Base(cellar) != "Cellar" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(cellar), "opt", filepath.Base(nameDir), "bin", filepath.Base(p))
 }

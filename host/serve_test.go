@@ -99,8 +99,8 @@ func get(t *testing.T, url, hostHeader string) (int, string, http.Header) {
 	return resp.StatusCode, string(body), resp.Header
 }
 
-func TestPortMatchesReviewPy(t *testing.T) {
-	// computed with src/review.py's formula:
+func TestPortIsStable(t *testing.T) {
+	// computed with the old Python server's formula, so addresses don't change:
 	// 4400 + int(hashlib.sha1(path.encode()).hexdigest(), 16) % 1500
 	for path, want := range map[string]int{
 		"/Users/x/report.html":       5546,

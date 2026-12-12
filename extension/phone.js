@@ -25,6 +25,8 @@ try { url = new URL(new URLSearchParams(location.search).get("url")); } catch {}
   where();
   addEventListener("resize", where);
   chrome.runtime.onMessage.addListener((msg, sender) => {
+    // the site was turned on again: its page loads anew, with the overlay
+    if (msg && msg.type === "phoneReload" && msg.tabId === tab.id) { frame.src = url.href; return; }
     if (!msg || msg.type !== "here" || !sender.tab || sender.tab.id !== tab.id || !sender.frameId) return;
     if (msg.url !== url.href) {
       url = new URL(msg.url);

@@ -44,6 +44,8 @@ func checkFolder(p string) (string, error) {
 
 func baseName(folder string) string { return filepath.Base(folder) }
 
+const badThread = "This thread can't be found in T3 Code. Choose another one."
+
 func t3Missing() error {
 	return userError("T3 Code is not installed on this computer.")
 }
@@ -88,6 +90,9 @@ func (h *host) send(req request) (map[string]any, error) {
 		if !validID.MatchString(req.Comments[i].ID) {
 			return nil, userError("A comment could not be read. Reload the page and try again.")
 		}
+	}
+	if req.Thread != nil && *req.Thread != "" && !validThread(*req.Thread) {
+		return nil, userError(badThread)
 	}
 	if err := h.store(folder, req.Comments); err != nil {
 		h.log.Printf("save in %s: %v", folder, err)

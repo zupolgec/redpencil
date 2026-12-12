@@ -143,6 +143,29 @@ def test_draft_survives_a_reload_and_esc_closes(ext):
     expect(ov(page).locator(".dialog")).to_have_count(0)
 
 
+def test_draft_is_out_of_reach_of_the_page(ext):
+    """The page's own scripts can neither read a draft nor plant one the user would then send."""
+    page = ext.page("/")
+    page.locator("#p1").click(button="right")
+    ta = ov(page).locator(".dialog textarea")
+    ta.fill("Private draft")
+    page.wait_for_timeout(300)
+    seen = page.evaluate("JSON.stringify({ ...sessionStorage }) + JSON.stringify({ ...localStorage })")
+    assert "Private draft" not in seen
+    ta.press("Escape")
+    page.evaluate("""() => sessionStorage.setItem('redpencil-draft', JSON.stringify({ page: '/', selector: '#p1',
+      quote: null, area: null, anchor: null, text: 'Planted by the page' }))""")
+    page.reload()
+    page.wait_for_timeout(700)
+    expect(ov(page).locator(".dialog")).to_have_count(0)
+    # a draft belongs to its tab, as before
+    page.locator("#p1").click(button="right")
+    ov(page).locator(".dialog textarea").fill("Only here")
+    other = ext.page("/")
+    other.wait_for_timeout(700)
+    expect(ov(other).locator(".dialog")).to_have_count(0)
+
+
 def test_pin_click_focuses_the_comment_in_the_panel(ext):
     page = ext.page("/")
     panel = ext.panel(page)

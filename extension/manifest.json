@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "redpencil",
-  "version": "0.3.11",
+  "version": "0.3.14",
   "description": "__MSG_description__",
   "default_locale": "en",
-  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzZLuGn33vNyQdO4jZauIvoREK8DxRuHJ4qUOi9/QV0RCbb8jMSfErNIkuySub+odFoaGxvCYqUwwSfJMNt+fl0Fd8NrNw+949VyUZSyLvwRN/uPU0A3gBBFhqRtcznlyTW38vGSAZVtXHPANVGwodfA/chA66s/1PSgsC8up35Mt4Olo3g/S6qTpO3sLcwtnvsvbzu1GVBvoiwRPdZQuMp07EeNQU/HF//XspqrpvONT92XnBzYQ3z1JyfMvRpJYieBFQeH93k2g7KlW/d3ICDJQsZGiYl6Oa2BMtChzADVLccmn9A83YOpH+mvWaV9WntSIVM6uBplLBvQD9cYK4wIDAQAB",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkgyMqT8sR8e0bmODSkBr+u+C6n6MpgjYmG/xKk1PEoJlaLFoJCl9Nwxj9qzD/UVdQPB1kAdUHs2FSbfucUsFbA+etM1Vw4JqGwSMt5C742eZQOULbdW280fpqr0NoZuz0JuekagoAblQcBp0c+y4SPzWJDyZxQcXBbe6mWUAujlAUkwIREbSlKz+x/Y6fRahQCMgYYVyH6fau379iOD9dNpeUEGEdPu5ZlCExo2BOnNujjxnklemKIpqZ6ulOP6WDm9DSP79aXmzg0UgoIGwB9lyocrYbgLAzoufz9b/lQc1SNkLfRzDO0Sb/usirigyTY8IpPEnC/vhH7Sr47HwqQIDAQAB",
   "icons": {
     "16": "icons/16.png",
     "32": "icons/32.png",
@@ -18,7 +18,6 @@
     "unlimitedStorage",
     "sidePanel",
     "nativeMessaging",
-    "activeTab",
     "declarativeNetRequestWithHostAccess"
   ],
   "host_permissions": [

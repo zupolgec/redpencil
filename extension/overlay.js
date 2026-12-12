@@ -11,7 +11,7 @@
   window.__redpencil = true;
 
   const t = (k, ...s) => chrome.i18n.getMessage(k, s.map(String)) || k;
-  const ORIGIN = location.origin, KEY = "comments:" + ORIGIN, DRAFT = "redpencil-draft";
+  const ORIGIN = location.origin, KEY = "comments:" + ORIGIN;
   const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
   const pageOf = () => location.pathname + location.search;
   let here = pageOf(), items = [], dead = false;
@@ -206,6 +206,9 @@
     told = k;
     chrome.runtime.sendMessage({ type: "outdated", ids: outdated }).catch(() => {});
   };
+  // the long press going on: its release
+  let pressing = null;
+  const letGo = () => { const r = pressing; pressing = null; if (r) r(); };
   const place = () => {
     if (dead) return;
     pinsEl.textContent = ""; marksEl.textContent = "";
@@ -234,12 +237,17 @@
       p.style.top = Math.max(b.top, 24) + "px";
       if (outdated.includes(c.id)) { p.dataset.outdated = "true"; p.title = t("outdated") + " · " + c.text; }
       // a long press shows the original (or the preview of a change not on the site yet), a click opens
-      // the comment in the panel
+      // the comment in the panel. The pin may be redrawn while held (the page moved): letting go anywhere
+      // ends the press (letGo, on the window)
       let timer = 0, held = false;
-      const release = () => { clearTimeout(timer); if (held) original(c.id, false); };
+      const release = () => { clearTimeout(timer); if (pressing === release) pressing = null; if (held) original(c.id, false); };
       const kind = waiting(c) && c.preview ? "preview" : c.shot && CHANGED.includes(c.status) ? "original" : null;
       if (kind) {
-        p.onpointerdown = () => { held = false; clearTimeout(timer); timer = setTimeout(() => { held = true; original(c.id, true, kind); }, 350); };
+        p.onpointerdown = () => {
+          letGo();
+          held = false; pressing = release;
+          timer = setTimeout(() => { held = true; original(c.id, true, kind); }, 350);
+        };
         p.onpointerup = p.onpointerleave = p.onpointercancel = release;
       }
       p.onclick = () => {
@@ -268,7 +276,8 @@
     items = all.filter(c => c.page === here).sort((a, b) => a.created < b.created ? -1 : 1);
     place();
   };
-  chrome.storage.onChanged.addListener((ch, area) => { if (area === "local" && ch[KEY] && !dead) load(); });
+  const onStorage = (ch, area) => { if (area === "local" && ch[KEY] && !dead) load(); };
+  chrome.storage.onChanged.addListener(onStorage);
 
   // ---- toasts
   const toast = (text, err = false) => {
@@ -294,22 +303,31 @@
   };
 
   // ---- the dialog
+  // the draft being written is kept by the service worker for this tab and page, out of reach of
+  // the page's own scripts (they could read it, or plant one the user would then send)
+  const draft = d => chrome.runtime.sendMessage({ type: "draft", page: here, draft: d }).catch(() => {});
   let dlg = null, reloadAfter = false;
   const newId = () => { const a = crypto.getRandomValues(new Uint8Array(8)); return [...a].map(n => "abcdefghijklmnopqrstuvwxyz0123456789"[n % 36]).join(""); };
   const closeDialog = () => {
     if (!dlg) return;
     dlg.remove(); dlg = null; dlgTarget = null;
-    try { sessionStorage.removeItem(DRAFT); } catch {}
+    draft(null);
     place();
     if (reloadAfter) location.reload();
   };
-  // spot: {el, quote, area, anchor}; text: a draft to restore
+  // spot: {el, quote, area, anchor}; text: a draft to restore. One dialog at a time: while one is
+  // being opened (the screenshot), another right click does nothing
+  let opening = false;
   const ask = async (spot, text = "") => {
+    if (opening || dead) return;
     closeDialog();
     const el = spot.el || document.body;
     dlgTarget = () => spot.area ? rectOf({ area: spot.area, anchor: spot.anchor }) : (spot.quote && rangeOf(el, spot.quote) || el).getBoundingClientRect();
     const b0 = dlgTarget();
-    const shot = text ? null : await shoot(b0);
+    opening = true;
+    let shot = null;
+    try { shot = text ? null : await shoot(b0); } finally { opening = false; }
+    if (dead) return;
     const d = document.createElement("div");
     d.className = "dialog"; d.setAttribute("role", "dialog");
     const hint = MAC ? t("hintKeysMac") : t("hintKeys");
@@ -336,7 +354,7 @@
     pos();
     place();
     // what is being written survives a reload or a crash of the page
-    const keep = () => { try { sessionStorage.setItem(DRAFT, JSON.stringify({ page: here, selector: path(el), quote: spot.quote || null, area: spot.area || null, anchor: spot.anchor || null, text: ta.value })); } catch {} };
+    const keep = () => draft({ page: here, selector: path(el), quote: spot.quote || null, area: spot.area || null, anchor: spot.anchor || null, text: ta.value });
     keep();
     ta.addEventListener("input", keep);
     const submit = async send => {
@@ -394,7 +412,8 @@
   };
   let selTimer = 0;
   const onSelection = () => { selSpot = currentSelection(); placeSelBtn(); };
-  document.addEventListener("selectionchange", () => { if (dead) return; clearTimeout(selTimer); selTimer = setTimeout(onSelection, 200); });
+  const onSelectionChange = () => { if (dead) return; clearTimeout(selTimer); selTimer = setTimeout(onSelection, 200); };
+  document.addEventListener("selectionchange", onSelectionChange);
   selBtn.addEventListener("mousedown", e => e.preventDefault());  // keeps the selection
   selBtn.onclick = () => {
     const s = selSpot;
@@ -406,6 +425,7 @@
   // ---- right click: the selection, otherwise what is under the cursor
   const onContext = e => {
     if (dead || e.altKey || ours(e) || dlg || drawing) return;
+    if (opening) { e.preventDefault(); e.stopPropagation(); return; }
     e.preventDefault(); e.stopPropagation();
     const s = currentSelection();
     selSpot = null; placeSelBtn();
@@ -493,12 +513,25 @@
     }, 450);
   };
 
+  // turned off: nothing of ours stays on the page (turned on again, a new overlay starts from scratch)
   const teardown = () => {
     dead = true;
+    letGo();
     hostEl.remove();
     setHighlights([]);
     if (sheet) try { document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== sheet); } catch {}
     window.removeEventListener("contextmenu", onContext, true);
+    removeEventListener("scroll", placeSoon, { capture: true });
+    removeEventListener("resize", placeSoon);
+    removeEventListener("load", placeSoon);
+    removeEventListener("pointerup", letGo, true);
+    removeEventListener("pointercancel", letGo, true);
+    removeEventListener("blur", letGo);
+    document.removeEventListener("selectionchange", onSelectionChange);
+    chrome.storage.onChanged.removeListener(onStorage);
+    observer.disconnect();
+    clearInterval(addressTimer);
+    clearTimeout(moTimer); clearTimeout(selTimer); cancelAnimationFrame(raf);
     window.__redpencil = false;
   };
 
@@ -516,23 +549,26 @@
   addEventListener("scroll", placeSoon, { capture: true, passive: true });
   addEventListener("resize", placeSoon, { passive: true });
   addEventListener("load", placeSoon);
+  addEventListener("pointerup", letGo, true);
+  addEventListener("pointercancel", letGo, true);
+  addEventListener("blur", letGo);
   // the page changes by itself (scripts, images loading): pins follow, a little later
   let moTimer = 0;
-  new MutationObserver(muts => {
+  const observer = new MutationObserver(muts => {
     if (dead || muts.every(m => m.target === hostEl)) return;
     if (!moTimer) moTimer = setTimeout(() => { moTimer = 0; placeSoon(); }, 200);
-  }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
+  });
+  observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
   // pages that change address by themselves (history API)
   // in the phone view, phone.html follows the address and the title of the page
   const tellPhone = () => { if (PHONE && !dead) chrome.runtime.sendMessage({ type: "here", url: location.href, title: document.title }).catch(() => {}); };
   tellPhone();
-  setInterval(() => { if (!dead && pageOf() !== here) { here = pageOf(); closeDialog(); load(); tellPhone(); } }, 700);
+  const addressTimer = setInterval(() => { if (!dead && pageOf() !== here) { here = pageOf(); closeDialog(); load(); tellPhone(); } }, 700);
 
   // a draft left by a reload comes back
-  const restore = () => {
-    let d = null;
-    try { d = JSON.parse(sessionStorage.getItem(DRAFT) || "null"); } catch {}
-    if (!d || d.page !== here) return;
+  const restore = async () => {
+    const d = await chrome.runtime.sendMessage({ type: "draft", page: here }).catch(() => null);
+    if (!d || d.page !== here || dead || dlg) return;
     let el = null;
     try { el = d.selector ? document.querySelector(d.selector) : null; } catch {}
     ask({ el: el || document.body, quote: d.quote, area: d.area, anchor: d.anchor }, d.text);

@@ -54,9 +54,12 @@ async function currentTab() {
   return tab || null;
 }
 
+// Answers come back after an await: the tab may have gone to another site meanwhile (`origin` changed),
+// and then what was asked for the old one is dropped.
 async function loadData() {
   if (!origin) return;
-  const k = "comments:" + origin, all = await chrome.storage.local.get(["sites", k, "links"]);
+  const o = origin, k = "comments:" + o, all = await chrome.storage.local.get(["sites", k, "links"]);
+  if (origin !== o) return;
   site = (all.sites || {})[origin] || {};
   comments = (all[k] || []).slice().sort(byDate);
   links = all.links || {};
@@ -80,30 +83,40 @@ async function refreshTab() {
 // the project of the site: its folder, the threads there; the host suggests a folder at first
 async function loadProject() {
   if (!origin || !host || !host.ok) return;
-  await send({ type: "registry", origin });  // a page of `redpencil open`: its folder and thread
+  const o = origin;
+  await send({ type: "registry", origin: o });  // a page of `redpencil open`: its folder and thread
   await loadData();
+  if (origin !== o) return;
   if (site.folder) {
     const r = await send({ type: "threads", folder: site.folder });
+    if (origin !== o) return;
     threads = r && r.ok ? r.threads || [] : [];
   }
   if (!site.folder || changingFolder) {
-    const r = await send({ type: "suggest", origin });
+    const r = await send({ type: "suggest", origin: o });
+    if (origin !== o) return;
     // T3 projects, the folders guessed for the site first (an older host sends only folders)
     projects = !r || !r.ok ? [] : r.projects || (r.folders || []).map(f => ({ title: f.split("/").filter(Boolean).pop() || f, folder: f }));
   }
   render();
 }
 
+// the folder goes to the site it was chosen for, even if the tab has moved on while it was checked
 async function useFolder(folder) {
   $("folder-error").hidden = true;
+  const o = origin;
   const r = await send({ type: "check", folder });
+  if (origin !== o) {
+    if (r && r.ok) await send({ type: "site", origin: o, patch: { folder: r.folder, folderName: r.name, target: "new" } });
+    return;
+  }
   if (!r || !r.ok) {
     $("folder-error").textContent = (r && r.error) || t("folderBad");
     $("folder-error").hidden = false;
     return;
   }
   changingFolder = false;
-  await send({ type: "site", origin, patch: { folder: r.folder, folderName: r.name, target: "new" } });
+  await send({ type: "site", origin: o, patch: { folder: r.folder, folderName: r.name, target: "new" } });
   await loadData();
   await loadProject();
 }

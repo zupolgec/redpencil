@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const origin = "chrome-extension://jjkpgmebjohjfikolakhcnopbmioamgh/"
+const origin = "chrome-extension://elhlpljlbcgghgoenabahnlpkmbiijlj/"
 
 var builtBinary string
 

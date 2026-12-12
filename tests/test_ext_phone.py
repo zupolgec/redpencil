@@ -149,6 +149,39 @@ def test_a_site_that_refuses_frames(tmp_path, pw):
         e.close()
 
 
+def test_frame_rule_is_only_for_the_site_itself(tmp_path, pw):
+    """The headers that keep a site out of frames go only for the site's own origin: a subdomain
+    framed in the same tab keeps them (the rule used to match every subdomain)."""
+    e = Ext(tmp_path, pw, deny_frames=True)
+    try:
+        port = e.origin.rsplit(":", 1)[1]
+        site = f"http://localhost:{port}"
+        page = e.ctx.new_page()
+        page.goto(site + "/")
+        e.sw.evaluate("t => togglePhone(t)", e.tab(page))
+        expect(page).to_have_url(re.compile("^" + re.escape(PHONE) + r"\?"))
+
+        def framed(url):
+            """Loads url in a new frame of phone.html; True if the page got in."""
+            page.evaluate("""u => new Promise(r => { const f = document.createElement('iframe');
+              f.onload = r; f.src = u; document.body.append(f); })""", url)
+            page.wait_for_timeout(200)
+            for f in page.frames:
+                if f.url == url:
+                    try:
+                        return f.evaluate("document.title") != ""
+                    except Exception:
+                        return False
+            return False
+
+        assert framed(site + "/other.html")  # the site itself: allowed in the phone view
+        assert not framed(f"http://sub.localhost:{port}/other.html")  # a subdomain: still refused
+        [rule] = e.sw.evaluate("chrome.declarativeNetRequest.getSessionRules()")
+        assert rule["condition"]["resourceTypes"] == ["sub_frame"]
+    finally:
+        e.close()
+
+
 def test_italian_labels():
     it = json.loads((EXT / "_locales" / "it" / "messages.json").read_text())
     assert it["phoneView"]["message"] == "Vista telefono" and it["computerView"]["message"] == "Vista computer"

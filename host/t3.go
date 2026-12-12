@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -17,14 +18,13 @@ const t3Timeout = 60 * time.Second
 // findT3 returns the t3 binary: REDPENCIL_T3, then ~/.t3/bin/t3, then PATH.
 func findT3() string {
 	if p := os.Getenv("REDPENCIL_T3"); p != "" {
-		if isExecutable(p) {
+		if p, ok := executable(p); ok {
 			return p
 		}
 		return ""
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		p := filepath.Join(home, ".t3", "bin", "t3")
-		if isExecutable(p) {
+		if p, ok := executable(filepath.Join(home, ".t3", "bin", "t3")); ok {
 			return p
 		}
 	}
@@ -32,11 +32,6 @@ func findT3() string {
 		return p
 	}
 	return ""
-}
-
-func isExecutable(p string) bool {
-	info, err := os.Stat(p)
-	return err == nil && !info.IsDir() && info.Mode()&0o111 != 0
 }
 
 // runT3 runs t3 with args and stdin; it returns stdout, or an error with stderr.
@@ -95,13 +90,23 @@ func startThread(bin, folder, title, message string) (Thread, error) {
 		return Thread{}, err
 	}
 	t := parseStarted(out)
-	if t.ID == "" {
+	if !validThread(t.ID) {
 		return Thread{}, fmt.Errorf("no thread id in t3 output %q", out)
 	}
 	return t, nil
 }
 
+// Thread ids go to t3 as arguments: T3 Code's are UUIDs, the tests use short
+// names like t-old. Letters, digits, - and _, never a leading -: an id never
+// reads as an option.
+var threadPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+
+func validThread(id string) bool { return threadPattern.MatchString(id) }
+
 func sendToThread(bin, thread, message string) error {
+	if !validThread(thread) {
+		return fmt.Errorf("t3 thread send: %q is not a thread id", thread)
+	}
 	_, err := runT3(bin, message, "thread", "send", thread, "-")
 	return err
 }

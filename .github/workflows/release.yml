@@ -1,0 +1,91 @@
+name: release
+
+# Push a tag vX.Y.Z (the same version as extension/manifest.json and
+# host/host.go) to publish the helper for macOS, Linux and Windows, the
+# extension zip and SHA256SUMS as a GitHub Release, then update the
+# Homebrew formula in zupolgec/homebrew-tap (only if HOMEBREW_TAP_KEY, a deploy key
+# with write access to the tap, is set).
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # create the release
+      id-token: write # build provenance
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: host/go.mod
+      - name: Go tests
+        working-directory: host
+        run: |
+          go vet ./...
+          go test ./...
+      - name: Build
+        run: sh scripts/build_release.sh "${GITHUB_REF_NAME#v}" dist/release
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/release/*.tar.gz
+            dist/release/*.zip
+      - name: Release notes
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          awk -v v="$v" '
+            # the section of v, then the ones released with it
+            /^## / { if (found && index($0, "(released in " v ")") == 0) exit; if ($2 == v) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then echo "No CHANGELOG section for $v" > notes.md; fi
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          prerelease=""
+          case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/release/* \
+            --title "redpencil ${GITHUB_REF_NAME#v}" --notes-file notes.md $prerelease
+
+  homebrew:
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HOMEBREW_TAP_KEY: ${{ secrets.HOMEBREW_TAP_KEY }}
+    steps:
+      - name: Skip without HOMEBREW_TAP_KEY
+        if: env.HOMEBREW_TAP_KEY == ''
+        run: echo "::notice::HOMEBREW_TAP_KEY is not set; the Homebrew formula was not updated"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.HOMEBREW_TAP_KEY != ''
+      - name: Update zupolgec/homebrew-tap
+        if: env.HOMEBREW_TAP_KEY != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          gh release download "$GITHUB_REF_NAME" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
+          key="$RUNNER_TEMP/tap_key"
+          printf '%s\n' "$HOMEBREW_TAP_KEY" > "$key" && chmod 600 "$key"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          git clone git@github.com:zupolgec/homebrew-tap.git "$RUNNER_TEMP/tap"
+          mkdir -p "$RUNNER_TEMP/tap/Formula"
+          sh packaging/homebrew/render.sh "$v" "$RUNNER_TEMP/SHA256SUMS" > "$RUNNER_TEMP/tap/Formula/redpencil.rb"
+          cd "$RUNNER_TEMP/tap"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/redpencil.rb
+          if git diff --cached --quiet; then echo "Formula already at $v"; exit 0; fi
+          git commit -m "redpencil $v"
+          git push

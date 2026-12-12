@@ -1,6 +1,98 @@
 # Changelog
 
-## 0.3.11 (unreleased)
+## 0.3.14 (2026-12-13)
+
+Added:
+
+- The `redpencil` helper ready to download for macOS, Linux and Windows
+  (Intel/AMD and ARM), with an install script for each and a Homebrew
+  formula: no Go needed. `redpencil install` now works on Windows too, and
+  finds more browsers (Chrome Beta/Dev/Canary, Brave Beta/Nightly, Edge
+  Beta/Dev/Canary, Vivaldi, Arc).
+
+Changed:
+
+- The extension loaded from the source folder now has the same id as the
+  Chrome Web Store one, and no longer asks for the `activeTab` permission.
+
+Removed:
+
+- The old Python review server (`review.py`, the `redpencil` package on
+  PyPI) and its panel: redpencil is now the Chrome extension and the
+  `redpencil` helper.
+
+Fixes:
+
+- Undo no longer misses a change made to a file within the same second
+  as the previous one, when the file kept its size.
+- "Check again" after updating the app talks to the new app, not to the
+  one still running.
+- After the browser has been idle, requests from the side panel (projects,
+  threads, folder check) first reconnect to the app properly, checking its
+  version and resuming what it follows.
+- The side panel no longer shows the threads of the previous site, or saves
+  a folder on the wrong site, when the tab moves to another site while an
+  answer is on its way.
+- Holding a pin to see the original no longer gets stuck when the page
+  moves or changes meanwhile.
+- A second right-click while the comment box is opening no longer leaves a
+  second box behind.
+- Turning a site off removes everything the extension added to the page;
+  turning it on again puts the comment tools back in every tab of the site,
+  and in the phone view.
+- When the app can't be reached while replies are expected, the extension
+  keeps trying even after the browser puts it to sleep.
+- Undo snapshots no longer give up on folders with large ignored build
+  output (files excluded by `.gitignore` are no longer counted), and old
+  snapshots nobody needs are cleaned up once a day.
+
+## 0.3.13 (released in 0.3.14)
+
+Fixes:
+
+- An agent's reply is no longer lost when the browser is away or the
+  message is too big: the app keeps the outcome file until it is saved, and
+  when the extension connects again it sends back what changed meanwhile. A
+  reply with a preview too big for the browser arrives without the preview.
+  Outcomes with a status other than working, done, answered or undone are
+  ignored (with a line in the log).
+- A quick agent's progress is no longer overwritten by "sent" or
+  "publishing" when its answer arrives before the app's.
+- Outcomes reach only the comment of their folder: two folders with a
+  comment of the same id no longer get each other's replies.
+- Publishing several folders: one that fails no longer stops the others
+  from being followed, and the message says which folder failed.
+- Undo no longer says a change was undone when nothing was put back (files
+  too big or left out of the record): it asks your agent. It also asks your
+  agent, instead of reverting, when another comment was being worked on in
+  the same folder at the same time, so it never undoes someone else's change.
+  The record of the files is the one taken when the comment was sent; an
+  agent asked to undo that answers it can't keeps the change as it was (still
+  waiting to be published, with its preview). Snapshots of one folder no
+  longer run at the same time.
+
+## 0.3.12 (released in 0.3.14)
+
+Security fixes:
+
+- A folder's `index.html` that is a link to a file outside the folder, or to
+  a hidden one, is no longer served by `redpencil open`.
+- Snapshot ids and thread ids read from `.review/comments.json`, and thread
+  ids from the extension or `--thread`, are checked before they reach git or
+  `t3`: a crafted value can no longer pass itself off as an option (and, for
+  example, overwrite a file).
+- Review storage (`.review` and its `outcomes`, `shots`, `previews`,
+  `comments.json`) that is a symbolic link is refused, with a line in the
+  log: the app no longer writes, renames or deletes files outside the folder
+  through it. An outcome file that is a link is ignored.
+- The draft of a comment being written is kept by the extension, no longer
+  in the page's own storage: the site's scripts can't read it, or plant one
+  you would then send.
+- The phone view lets only the page's own origin (scheme, host and port)
+  into its frame: subdomains keep refusing to be framed.
+- `/__redpencil` answers valid JSON for any folder name.
+
+## 0.3.11 (released in 0.3.14)
 
 - Sites served from elsewhere (a published site reviewed with its source
   folder on your computer): your agent is told the change shows on the site
@@ -13,7 +105,7 @@
   them the page reloads and the pins turn green. Pages on your computer
   (`redpencil open`, `localhost`, `.test`) work as before.
 
-## 0.3.8 (unreleased)
+## 0.3.8 (released in 0.3.14)
 
 - The side panel belongs to the tab: it shows in the tabs where the
   extension is on (or where you opened it with the icon) and hides when you
@@ -50,7 +142,7 @@
 - The extension and the helper check that they can work together; the
   extension needs the "alarms" permission.
 
-## 0.2.0 (unreleased)
+## 0.2.0 (released in 0.3.14)
 
 - The Chrome extension works on any site by itself, without the review
   server: click its icon, pick the project folder once, comment, then

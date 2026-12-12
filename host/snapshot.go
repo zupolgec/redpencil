@@ -1,18 +1,19 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -41,14 +42,23 @@ var skippedDirs = map[string]bool{
 	".next": true, ".nuxt": true, ".svelte-kit": true, ".turbo": true, ".parcel-cache": true,
 }
 
-var errTooBig = errors.New("folder too big")
-
 // shadowDir is the private repository that holds the snapshots of folder, in
 // the user config folder (under HOME): ~/Library/Application Support/redpencil/
 // snapshots/<hash of the path> on macOS.
 func shadowDir(folder string) string {
 	sum := sha256.Sum256([]byte(folder))
 	return filepath.Join(filepath.Dir(registryPath()), "snapshots", hex.EncodeToString(sum[:8]))
+}
+
+// shadowLocks has a mutex per folder: one snapshot or undo at a time uses its
+// shadow repository (git init, info/exclude, the private index).
+var shadowLocks sync.Map
+
+func lockShadow(folder string) func() {
+	m, _ := shadowLocks.LoadOrStore(folder, &sync.Mutex{})
+	mu := m.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
 }
 
 // runGit runs git on the shadow repository of folder, from inside folder,
@@ -72,7 +82,7 @@ func runGit(folder string, env []string, stdin io.Reader, args ...string) ([]byt
 
 // prepareShadow creates the shadow repository of folder if needed and writes
 // what the snapshot leaves out to its info/exclude (the folder's own
-// .gitignore files apply as well). It fails with errTooBig on huge folders.
+// .gitignore files apply as well). It fails on huge folders.
 func prepareShadow(folder string) error {
 	shadow := shadowDir(folder)
 	if _, err := os.Stat(filepath.Join(shadow, "HEAD")); err != nil {
@@ -87,11 +97,23 @@ func prepareShadow(folder string) error {
 			return err
 		}
 		os.WriteFile(filepath.Join(shadow, "redpencil-folder"), []byte(folder+"\n"), 0o600)
+		os.WriteFile(filepath.Join(shadow, gcStamp), nil, 0o600) // the first gc a day later
+	}
+	// git lists the files to look at: first without the folders a snapshot
+	// never has, then also without the files scanFolder leaves out
+	if err := writeExclude(shadow, nil); err != nil {
+		return err
 	}
 	left, err := scanFolder(folder)
 	if err != nil {
 		return err
 	}
+	return writeExclude(shadow, left)
+}
+
+// writeExclude writes the info/exclude of the shadow repository: skippedDirs
+// and the patterns in left.
+func writeExclude(shadow string, left []string) error {
 	var b strings.Builder
 	b.WriteString("# written by redpencil at each snapshot\n")
 	for name := range skippedDirs {
@@ -100,61 +122,174 @@ func prepareShadow(folder string) error {
 	for _, p := range left {
 		b.WriteString(p + "\n")
 	}
-	tmp := filepath.Join(shadow, "info", "exclude.tmp")
-	os.MkdirAll(filepath.Dir(tmp), 0o700)
-	if err := os.WriteFile(tmp, []byte(b.String()), 0o600); err != nil {
+	info := filepath.Join(shadow, "info")
+	os.MkdirAll(info, 0o700)
+	tmp, err := os.CreateTemp(info, "exclude-*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, filepath.Join(shadow, "info", "exclude"))
+	defer os.Remove(tmp.Name()) // no-op after the rename
+	if _, err := tmp.WriteString(b.String()); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), filepath.Join(info, "exclude"))
 }
 
-// scanFolder walks folder the way a snapshot sees it and returns the exclude
-// patterns for files too big to keep and for repositories nested in it. It
-// stops with errTooBig as soon as the folder passes the limits.
+// scanFolder looks at the files a snapshot would keep (git lists them: the
+// ones in the shadow's index and the new ones the folder's .gitignore files
+// and info/exclude don't leave out) and returns the exclude patterns for files
+// too big to keep and for repositories nested in it. It stops with an error
+// as soon as the folder passes the limits.
 func scanFolder(folder string) (left []string, err error) {
-	files, total := 0, int64(0)
-	err = filepath.WalkDir(folder, func(p string, d fs.DirEntry, err error) error {
-		if p == folder {
-			return err
-		}
+	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "--git-dir="+shadowDir(folder), "--work-tree="+folder,
+		"ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	cmd.Dir = folder
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
+	var errOut bytes.Buffer
+	cmd.Stderr = &errOut
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	files, total, tooBig := 0, int64(0), false
+	r := bufio.NewReader(out)
+	for {
+		name, err := r.ReadString(0)
 		if err != nil {
-			return nil // unreadable: git will skip it too
+			break
 		}
-		rel, _ := filepath.Rel(folder, p)
-		rel = "/" + ignoreEscape(filepath.ToSlash(rel))
-		if d.IsDir() {
-			if skippedDirs[d.Name()] {
-				return filepath.SkipDir
-			}
-			if _, err := os.Lstat(filepath.Join(p, ".git")); err == nil {
-				left = append(left, rel+"/") // another repository: its own history
-				return filepath.SkipDir
-			}
-			return nil
+		name = strings.TrimSuffix(name, "\x00")
+		rel := "/" + ignoreEscape(name)
+		if strings.HasSuffix(name, "/") {
+			left = append(left, rel) // another repository: its own history
+			continue
 		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			return nil
+		info, err := os.Lstat(filepath.Join(folder, filepath.FromSlash(name)))
+		if err != nil || !info.Mode().IsRegular() {
+			continue // gone, or a link: nothing to count
 		}
 		if info.Size() > maxSnapshotFileSize {
 			left = append(left, rel)
-			return nil
+			continue
 		}
 		files++
 		total += info.Size()
 		if files > maxSnapshotFiles || total > maxSnapshotBytes {
-			return errTooBig
+			tooBig = true
+			break
 		}
-		return nil
-	})
-	if errors.Is(err, errTooBig) {
-		err = fmt.Errorf("no snapshot, the folder is too big (over %d files or %d MB): undo will ask the agent",
+	}
+	if tooBig {
+		cancel()
+		cmd.Wait()
+		return left, fmt.Errorf("no snapshot, the folder is too big (over %d files or %d MB): undo will ask the agent",
 			maxSnapshotFiles, maxSnapshotBytes>>20)
 	}
-	return left, err
+	if err := cmd.Wait(); err != nil {
+		return left, fmt.Errorf("git ls-files: %w: %s", err, strings.TrimSpace(errOut.String()))
+	}
+	return left, nil
+}
+
+// Shadow repositories keep every snapshot ever taken: once a day at most,
+// after a snapshot, a gc in the background drops the ones older than gcPrune
+// that no comment uses. The trees in comments.json (and the shadow's index,
+// the base of the next snapshot) get a ref refs/redpencil/<tree> first, so
+// gc keeps them; the refs of comments that are gone go.
+const gcStamp = "redpencil-gc"
+
+var (
+	gcEvery   = 24 * time.Hour
+	gcPrune   = "2.weeks.ago"
+	gcRunning sync.WaitGroup
+)
+
+// maybeGC starts the gc of the shadow of folder if the last one is a day old.
+// The caller holds lockShadow(folder); the gc waits for it.
+func maybeGC(folder string) {
+	stamp := filepath.Join(shadowDir(folder), gcStamp)
+	if info, err := os.Stat(stamp); err == nil && time.Since(info.ModTime()) < gcEvery {
+		return
+	}
+	if os.WriteFile(stamp, nil, 0o600) != nil {
+		return
+	}
+	gcRunning.Add(1)
+	go func() {
+		defer gcRunning.Done()
+		defer lockShadow(folder)()
+		gcShadow(folder)
+	}()
+}
+
+// gcShadow writes the refs of the snapshots in use and runs git gc on the
+// shadow of folder. The caller holds lockShadow(folder).
+func gcShadow(folder string) error {
+	items, err := loadRecords(folder)
+	if err != nil {
+		return err // without the list, nothing is known to be unused
+	}
+	shadow := shadowDir(folder)
+	var keep []string
+	for _, r := range items {
+		for _, k := range []string{"before", "after"} {
+			if s, _ := r[k].(string); validTree(s) {
+				keep = append(keep, s)
+			}
+		}
+	}
+	if index := filepath.Join(shadow, "index"); fileExists(index) {
+		out, err := runGit(folder, []string{"GIT_INDEX_FILE=" + index}, nil, "write-tree")
+		if err != nil {
+			return err
+		}
+		keep = append(keep, strings.TrimSpace(string(out)))
+	}
+	// only the trees still there (a ref to a missing object fails)
+	want := map[string]bool{}
+	if len(keep) > 0 {
+		out, err := runGit(folder, nil, strings.NewReader(strings.Join(keep, "\n")+"\n"), "cat-file", "--batch-check")
+		if err != nil {
+			return err
+		}
+		for _, l := range strings.Split(string(out), "\n") {
+			if f := strings.Fields(l); len(f) == 3 && f[1] == "tree" {
+				want[f[0]] = true
+			}
+		}
+	}
+	out, err := runGit(folder, nil, nil, "for-each-ref", "--format=%(refname)", "refs/redpencil/")
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	for _, ref := range strings.Fields(string(out)) {
+		id := strings.TrimPrefix(ref, "refs/redpencil/")
+		if want[id] {
+			delete(want, id)
+		} else {
+			b.WriteString("delete " + ref + "\n")
+		}
+	}
+	for id := range want {
+		b.WriteString("create refs/redpencil/" + id + " " + id + "\n")
+	}
+	if b.Len() > 0 {
+		if _, err := runGit(folder, nil, strings.NewReader(b.String()), "update-ref", "--stdin"); err != nil {
+			return err
+		}
+	}
+	_, err = runGit(folder, nil, nil, "gc", "--quiet", "--prune="+gcPrune)
+	return err
 }
 
 // ignoreEscape makes a path match itself only in a .gitignore pattern.
@@ -173,14 +308,18 @@ func ignoreEscape(p string) string {
 // out, see prepareShadow) to a tree object and returns its id. ok is false
 // when there is none: git is missing, or the folder is too big (with err).
 func snapshot(folder string) (tree string, ok bool, err error) {
+	defer lockShadow(folder)()
 	tree, _, ok, err = snapshotIndex(folder, false)
+	if ok && err == nil {
+		maybeGC(folder)
+	}
 	return tree, ok, err
 }
 
 // snapshotIndex is snapshot; with keep it also returns the temporary index
 // that holds the tree, for the caller to use and remove. Without keep the
 // index becomes the shadow's own, so the next snapshot only reads the files
-// that changed.
+// that changed. The caller holds lockShadow(folder).
 func snapshotIndex(folder string, keep bool) (tree, index string, ok bool, err error) {
 	if _, err := exec.LookPath("git"); err != nil {
 		return "", "", false, nil
@@ -196,6 +335,7 @@ func snapshotIndex(folder string, keep bool) (tree, index string, ok bool, err e
 	index = f.Name()
 	if own, err := os.Open(filepath.Join(shadow, "index")); err == nil {
 		_, err = io.Copy(f, own)
+		info, statErr := own.Stat()
 		own.Close()
 		if err != nil {
 			f.Close()
@@ -203,6 +343,11 @@ func snapshotIndex(folder string, keep bool) (tree, index string, ok bool, err e
 			return "", "", false, err
 		}
 		f.Close()
+		// git trusts a file's stat only if it is older than the index: a
+		// copy as new as now would hide a change made in the same second
+		if statErr == nil {
+			os.Chtimes(index, info.ModTime(), info.ModTime())
+		}
 	} else {
 		f.Close()
 		os.Remove(index) // git makes it; an empty file is not an index
@@ -229,53 +374,99 @@ func snapshotIndex(folder string, keep bool) (tree, index string, ok bool, err e
 	return strings.TrimSpace(string(out)), index, true, nil
 }
 
+// treePattern is a git object id: sha-1 or sha-256.
+var treePattern = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// validTree says if s is a tree id: before and after are read back from
+// comments.json, and anything else must never reach git (as an option).
+func validTree(s string) bool { return treePattern.MatchString(s) }
+
 // diffTrees is the binary patch from a to b, with paths from the folder.
 func diffTrees(folder, a, b string) ([]byte, error) {
+	if !validTree(a) || !validTree(b) {
+		return nil, fmt.Errorf("git diff: %q and %q are not both tree ids", a, b)
+	}
 	return runGit(folder, nil, nil, "diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv",
-		"--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", a, b)
+		"--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--end-of-options", a, b)
 }
 
-// snapshotOutcome keeps the snapshots of a comment as the agent reports:
-// "before" when it starts working (the first time), "after" when done.
-// It runs before the outcome is applied, so it sees the previous status.
-func (h *host) snapshotOutcome(folder, id, status string) {
-	if status != "working" && status != "done" {
-		return
-	}
+// now is the time recorded with snapshots and undos: when the folder may have
+// changed for a comment (see busyBetween in undo.go).
+func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+
+// undoPending says the agent was asked to undo the change of a stored comment
+// and has not answered yet.
+func undoPending(r record) bool {
+	_, asked := r["undoAt"]
+	_, answered := r["undoEndAt"]
+	return asked && !answered
+}
+
+// snapshotOutcome returns the fields an outcome of the agent sets besides its
+// status: "before" when it starts working, if there is none from the send;
+// "after" when done; endedAt when it stops working on the comment. It reads
+// the comment as it is before the outcome. Nothing while publishing (a deploy,
+// not a change: the snapshots of the change stay for undo), and only undoEndAt
+// for the answer to an undo asked of the agent.
+func (h *host) snapshotOutcome(folder, id, status string) map[string]any {
 	h.storeMu.Lock()
-	prev, publishing := "", false
+	var rec record
 	if items, err := loadRecords(folder); err == nil {
 		for _, r := range items {
 			if r["id"] == id {
-				prev, _ = r["status"].(string)
-				publishing, _ = r["publishing"].(bool)
+				rec = r
 			}
 		}
 	}
 	h.storeMu.Unlock()
-	if publishing {
-		return // a deploy, not a change: the snapshots of the change stay for undo
+	if rec == nil {
+		return nil
 	}
-	field := "after"
-	if status == "working" {
-		if prev == "working" {
-			return // still the same piece of work
+	if publishing, _ := rec["publishing"].(bool); publishing {
+		return nil
+	}
+	if undoPending(rec) {
+		if status == "working" {
+			return nil
 		}
-		field = "before"
+		return map[string]any{"undoEndAt": now()}
 	}
+	switch status {
+	case "working":
+		if b, _ := rec["before"].(string); validTree(b) {
+			return nil // taken at send: the folder as the agent found it
+		}
+		at := now()
+		if tree := h.takeSnapshot(folder, id); tree != "" {
+			return map[string]any{"before": tree, "beforeAt": at}
+		}
+	case "done":
+		if tree := h.takeSnapshot(folder, id); tree != "" {
+			return map[string]any{"after": tree, "endedAt": now()}
+		}
+		return map[string]any{"after": nil, "endedAt": now()}
+	case "answered", "undone":
+		return map[string]any{"endedAt": now()}
+	}
+	return nil
+}
+
+// takeSnapshot is snapshot, with failures in the log: "" when there is none.
+func (h *host) takeSnapshot(folder, id string) string {
 	tree, ok, err := snapshot(folder)
 	if err != nil {
 		h.log.Printf("snapshot of %s for %s: %v", folder, id, err)
 	}
 	if !ok || err != nil {
-		return
+		return ""
 	}
-	h.setFields(folder, []string{id}, map[string]any{field: tree})
+	return tree
 }
 
-// snapshotSent is the fallback "before" of comments being sent, in case the
-// agent never says it is working; it also forgets an older "after".
+// snapshotSent is the "before" of comments being sent: the folder as the
+// agent will find it. It also forgets an older "after".
 func (h *host) snapshotSent(folder string, comments []Comment) {
+	at := now()
 	tree, ok, err := snapshot(folder)
 	if err != nil {
 		h.log.Printf("snapshot of %s: %v", folder, err)
@@ -287,7 +478,18 @@ func (h *host) snapshotSent(folder string, comments []Comment) {
 	for i, c := range comments {
 		ids[i] = c.ID
 	}
-	h.setFields(folder, ids, map[string]any{"before": tree, "after": nil})
+	h.setFields(folder, ids, map[string]any{"before": tree, "beforeAt": at, "after": nil, "endedAt": nil})
+}
+
+// setAll sets (nil: removes) fields of a record.
+func setAll(r record, fields map[string]any) {
+	for k, v := range fields {
+		if v == nil {
+			delete(r, k)
+		} else {
+			r[k] = v
+		}
+	}
 }
 
 // setFields sets (nil: removes) fields of the stored comments with ids.
@@ -296,32 +498,45 @@ func (h *host) setFields(folder string, ids []string, fields map[string]any) {
 	for _, id := range ids {
 		want[id] = true
 	}
+	h.updateRecords(folder, func(r record) bool {
+		id, _ := r["id"].(string)
+		if want[id] {
+			setAll(r, fields)
+		}
+		return want[id]
+	})
+}
+
+// updateRecords changes the stored comments of folder with fn, which says if
+// it changed one, and saves them if it did.
+func (h *host) updateRecords(folder string, fn func(r record) bool) error {
 	h.storeMu.Lock()
 	defer h.storeMu.Unlock()
 	items, err := loadRecords(folder)
 	if err != nil {
 		h.log.Printf("comments of %s: %v", folder, err)
-		return
+		return err
 	}
+	changed := false
 	for _, r := range items {
-		if id, _ := r["id"].(string); want[id] {
-			for k, v := range fields {
-				if v == nil {
-					delete(r, k)
-				} else {
-					r[k] = v
-				}
-			}
+		if fn(r) {
+			changed = true
 		}
+	}
+	if !changed {
+		return nil
 	}
 	if err := saveRecords(folder, items); err != nil {
 		h.log.Printf("comments of %s: %v", folder, err)
+		return err
 	}
+	return nil
 }
 
 // hostFields are stored fields only the host writes: a comment sent again
 // from the browser keeps them.
-var hostFields = []string{"before", "after", "live", "preview", "publishing"}
+var hostFields = []string{"before", "after", "live", "preview", "publishing",
+	"beforeAt", "endedAt", "undoAt", "undoEndAt"}
 
 func keepHostFields(old, incoming record) {
 	for _, k := range hostFields {

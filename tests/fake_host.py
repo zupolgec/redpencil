@@ -1,7 +1,11 @@
 """A stand-in for the redpencil native messaging host (docs/protocollo-host.md), launched by
 Chromium in the extension tests. It answers the requests from a config file, records every
 message it gets, and pushes outcomes the test drops in <folder>/.review/outcomes/ like the real one.
-Config: "hello" replaces the answer to hello (an older or newer app), "crash" exits at once.
+Config: "hello" replaces the answer to hello (an older or newer app), "crash" exits at once,
+"send_outcome" pushes that status for the comments before answering send (a quick agent), "publish_outcome"
+pushes done and live before answering publish, "publish_fail" lists folders whose publish fails,
+"threads_by_folder" gives the threads of a folder, "slow" delays the answer to check and threads for a
+folder by that many seconds (the other requests go on meanwhile).
 Usage (from a wrapper Chromium runs): fake_host.py <state dir> <origin of the extension>"""
 import base64, json, os, pathlib, struct, sys, threading, time
 
@@ -43,11 +47,21 @@ def answer(msg):
             raise ValueError("This folder doesn't exist")
         return {"folder": str(p.resolve()), "name": p.name}
     if t == "threads":
-        return {"threads": CONFIG.get("threads", [])}
+        return {"threads": CONFIG.get("threads_by_folder", {}).get(msg["folder"], CONFIG.get("threads", []))}
     if t == "send":
+        if CONFIG.get("send_outcome"):  # the agent picks it up before t3 returns
+            for c in msg["comments"]:
+                write({"type": "outcome", "folder": msg["folder"], "id": c["id"], "status": CONFIG["send_outcome"], "reply": None})
+            time.sleep(0.5)
         tid = msg["thread"] or "new%d" % (sum(1 for _ in open(STATE / "received.jsonl")))
         return {"thread": {"id": tid, "link": "https://t3.example/thread/" + tid}}
     if t == "publish":
+        if msg["folder"] in CONFIG.get("publish_fail", []):
+            raise ValueError("Could not ask your agent to publish. Is T3 Code running?")
+        if CONFIG.get("publish_outcome"):
+            for id in msg["ids"]:
+                write({"type": "outcome", "folder": msg["folder"], "id": id, "status": "done", "reply": "Published", "live": True})
+            time.sleep(0.5)
         return {"thread": {"id": msg["thread"]}}
     if t == "watch":
         watched[:] = msg["folders"]
@@ -74,6 +88,14 @@ def watch():
         time.sleep(0.2)
 
 
+def reply(msg, delay=0):
+    time.sleep(delay)
+    try:
+        write({"re": msg["id"], "ok": True, **answer(msg)})
+    except Exception as e:  # noqa: BLE001
+        write({"re": msg["id"], "ok": False, "error": str(e)})
+
+
 threading.Thread(target=watch, daemon=True).start()
 while True:
     head = sys.stdin.buffer.read(4)
@@ -81,7 +103,8 @@ while True:
         break
     msg = json.loads(sys.stdin.buffer.read(struct.unpack("<I", head)[0]))
     record(msg)
-    try:
-        write({"re": msg["id"], "ok": True, **answer(msg)})
-    except Exception as e:  # noqa: BLE001
-        write({"re": msg["id"], "ok": False, "error": str(e)})
+    delay = CONFIG.get("slow", {}).get(msg.get("folder")) if msg.get("type") in ("check", "threads") else None
+    if delay:
+        threading.Thread(target=reply, args=(msg, delay), daemon=True).start()
+    else:
+        reply(msg)

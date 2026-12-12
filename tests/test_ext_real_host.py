@@ -252,3 +252,26 @@ def test_publish_a_change_made_for_a_site_served_elsewhere(real):
     expect(ov(page).locator(".pin")).to_have_attribute("data-status", "done")
     s = stored(ext)[0]
     assert s["live"] is True and "publishing" not in s and "preview" not in s
+
+
+def test_outcomes_missed_while_away_come_back(real):
+    """The agent's outcome was saved in the folder but never reached the browser (the app was stopped
+    or the message lost): when the extension connects again, the app sends it."""
+    ext = real
+    page = ext.page("/")
+    panel = ext.panel(page)
+    pick_folder(ext, panel)
+    comment_on_selection(page, "Say which section")
+    card = panel.locator(".card")
+    expect(card).to_have_attribute("data-status", "sent", timeout=10000)
+    ext.sw.evaluate("() => { port.disconnect(); port = null; watching = null; }")  # the app stops
+    items = stored(ext)
+    items[0].update(status="done", reply="Named the section")  # saved, the push lost
+    (ext.source / ".review" / "comments.json").write_text(json.dumps(items))
+    page.wait_for_timeout(500)
+    expect(card).to_have_attribute("data-status", "sent")
+    page.evaluate("window.__mark = 1")
+    ext.sw.evaluate("hello()")  # connects again, like the reconnect alarm
+    expect(card).to_have_attribute("data-status", "done", timeout=5000)
+    expect(card.locator(".reply")).to_have_text("Named the section")
+    page.wait_for_function("window.__mark === undefined", timeout=5000)  # reloaded
