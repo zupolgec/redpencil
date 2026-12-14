@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.15 (2026-12-14)
+
+Fixes:
+
+- Comments can be sent to T3 Code threads whose id has a prefix, like the
+  ones started from T3 Code's own tools (`mcp:…`): they were refused as
+  "can't be found".
+
 ## 0.3.14 (2026-12-13)
 
 Added:

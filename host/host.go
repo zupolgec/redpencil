@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-var version = "0.3.14" // set by the release build: -ldflags "-X main.version=X.Y.Z"
+var version = "0.3.15" // set by the release build: -ldflags "-X main.version=X.Y.Z"
 
 // protocol is the version of the messages between the extension and this
 // program; minProtocol is the oldest extension protocol it still serves. The

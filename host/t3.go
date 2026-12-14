@@ -99,7 +99,7 @@ func startThread(bin, folder, title, message string) (Thread, error) {
 // Thread ids go to t3 as arguments: T3 Code's are UUIDs, the tests use short
 // names like t-old. Letters, digits, - and _, never a leading -: an id never
 // reads as an option.
-var threadPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+var threadPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_:-]{0,127}$`)
 
 func validThread(id string) bool { return threadPattern.MatchString(id) }
 

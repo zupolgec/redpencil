@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "redpencil",
-  "version": "0.3.14",
+  "version": "0.3.15",
   "description": "__MSG_description__",
   "default_locale": "en",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkgyMqT8sR8e0bmODSkBr+u+C6n6MpgjYmG/xKk1PEoJlaLFoJCl9Nwxj9qzD/UVdQPB1kAdUHs2FSbfucUsFbA+etM1Vw4JqGwSMt5C742eZQOULbdW280fpqr0NoZuz0JuekagoAblQcBp0c+y4SPzWJDyZxQcXBbe6mWUAujlAUkwIREbSlKz+x/Y6fRahQCMgYYVyH6fau379iOD9dNpeUEGEdPu5ZlCExo2BOnNujjxnklemKIpqZ6ulOP6WDm9DSP79aXmzg0UgoIGwB9lyocrYbgLAzoufz9b/lQc1SNkLfRzDO0Sb/usirigyTY8IpPEnC/vhH7Sr47HwqQIDAQAB",

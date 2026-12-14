@@ -94,7 +94,9 @@ func TestUndoRefusesForgedTrees(t *testing.T) {
 func TestThreadIDsAreChecked(t *testing.T) {
 	for id, ok := range map[string]bool{
 		"6a141c33-0e83-4887-844b-9073162bacae": true, "t-old": true, "th1": true, "new1": true,
-		"": false, "-x": false, "--base-dir=/tmp/x": false, "a b": false, "a/b": false, "a\nb": false,
+		"mcp:19e05777-a309-4781-9728-3524cdc68b69": true, // threads started from T3's MCP tools
+		":x": false,
+		"":   false, "-x": false, "--base-dir=/tmp/x": false, "a b": false, "a/b": false, "a\nb": false,
 		strings.Repeat("a", 200): false,
 	} {
 		if validThread(id) != ok {
