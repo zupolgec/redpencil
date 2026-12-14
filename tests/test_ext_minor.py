@@ -47,6 +47,8 @@ def test_check_again_reaches_the_updated_app(tmp_path, pw):
 
 def test_requests_after_the_worker_slept_start_with_hello(ext):
     ext.sw.evaluate("hello()")
+    # the handshake ends with a watch of its own: let it arrive before counting
+    wait_for(ext, lambda: any(m["type"] == "watch" for m in ext.received()), "the first watch")
     n = len(ext.received())
     # what a worker that slept has: no port, nothing known about the app
     ext.sw.evaluate("port && port.disconnect(); port = null; host = { state: 'unknown' }; watching = null")
