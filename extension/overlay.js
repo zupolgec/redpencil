@@ -307,13 +307,16 @@
   // the page's own scripts (they could read it, or plant one the user would then send)
   const draft = d => chrome.runtime.sendMessage({ type: "draft", page: here, draft: d }).catch(() => {});
   let dlg = null, reloadAfter = false;
+  // the service worker reloads the tab past the cache; in the phone view's frame, the frame reloads
+  const freshReload = () => chrome.runtime.sendMessage({ type: "reload" })
+    .then(r => { if (!r || !r.ok) location.reload(); }, () => location.reload());
   const newId = () => { const a = crypto.getRandomValues(new Uint8Array(8)); return [...a].map(n => "abcdefghijklmnopqrstuvwxyz0123456789"[n % 36]).join(""); };
   const closeDialog = () => {
     if (!dlg) return;
     dlg.remove(); dlg = null; dlgTarget = null;
     draft(null);
     place();
-    if (reloadAfter) location.reload();
+    if (reloadAfter) freshReload();
   };
   // spot: {el, quote, area, anchor}; text: a draft to restore. One dialog at a time: while one is
   // being opened (the screenshot), another right click does nothing
@@ -467,7 +470,7 @@
   };
 
   // ---- the page reloads after a change, but never under an open dialog
-  const reloadSoon = () => { if (dlg) reloadAfter = true; else location.reload(); };
+  const reloadSoon = () => { if (dlg) reloadAfter = true; else freshReload(); };
 
   // "hold to see original": the screenshot taken with the comment, over the spot as it is now; or the
   // agent's preview of a change that is not on the site yet

@@ -1,6 +1,6 @@
 """The extension with the real host (host/, built with Go) and a fake t3: the comment reaches a
 T3 thread with its instructions, lands in the project folder, and the agent's outcomes come back."""
-import json, re, shutil, subprocess
+import json, os, re, shutil, subprocess
 
 import pytest
 from playwright.sync_api import expect
@@ -125,6 +125,31 @@ def done_by_agent(ext, page, panel, c, edit=None):
     expect(card).to_have_attribute("data-status", "done", timeout=5000)
     page.wait_for_function("window.__mark === undefined", timeout=5000)
     return card
+
+
+def test_the_page_after_a_change_is_not_the_cached_one(real):
+    """A server that only sends Last-Modified (to the second): a change in that same second, of the
+    same size, must still show after the reload."""
+    ext = real
+    index = ext.source / "index.html"
+    original = index.read_text()
+    page = ext.page("/")
+    page.reload()  # the second load is a conditional one: the browser has the page in its cache
+    panel = ext.panel(page)
+    pick_folder(ext, panel)
+    page.locator("#title").click(button="right")
+    ov(page).locator(".dialog textarea").fill("Better title")
+    ov(page).locator(".dialog textarea").press("ControlOrMeta+Enter")
+    expect(ov(page).locator(".pin")).to_have_attribute("data-status", "sent", timeout=10000)
+    [c] = ext.comments()
+    stamp = index.stat().st_mtime
+
+    def edit():
+        index.write_text(original.replace("Old title", "New title"))
+        os.utime(index, (stamp, stamp))  # same second, same size: the server answers 304
+
+    done_by_agent(ext, page, panel, c, edit)
+    expect(page.locator("#title")).to_have_text("New title")
 
 
 def test_undo_puts_the_files_back(real):

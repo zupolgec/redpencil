@@ -341,7 +341,7 @@ async function reloadPage(origin, page) {
   for (const tab of await tabsOf(origin)) {
     const u = new URL(pageUrl(tab));
     if (u.pathname + u.search !== page) continue;
-    chrome.tabs.sendMessage(tab.id, { type: "reload" }).catch(() => chrome.tabs.reload(tab.id));
+    chrome.tabs.sendMessage(tab.id, { type: "reload" }).catch(() => chrome.tabs.reload(tab.id, { bypassCache: true }));
   }
 }
 
@@ -567,6 +567,13 @@ const handlers = {
     if (msg.draft === null) return chrome.storage.session.remove(k).then(() => null);
     if (typeof msg.draft !== "object" || JSON.stringify(msg.draft).length > 200000) return null;
     return chrome.storage.session.set({ [k]: msg.draft }).then(() => null);
+  },
+  // the overlay's page after a change: from the server, not from the cache, which may still hold the
+  // old page or its old styles (a change in the same second as the last load looks unchanged)
+  async reload(msg, sender) {
+    if (fromUs(sender) || !sender.tab || sender.frameId !== 0) return { ok: false };  // phone view: the frame reloads itself
+    await chrome.tabs.reload(sender.tab.id, { bypassCache: true });
+    return { ok: true };
   },
   focus(msg, sender) {  // a pin was clicked: the panel opens on it (see the listener below)
     if (sender.tab) chrome.storage.session.set({ focus: { tabId: sender.tab.id, id: msg.id } });

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.16 (2026-12-24)
+
+Fixes:
+
+- After a change the page reloads from the server, not from the browser's
+  cache: a change saved in the same second as the last load, or a changed
+  style sheet, showed the old version.
+
 ## 0.3.15 (2026-12-14)
 
 Fixes:
